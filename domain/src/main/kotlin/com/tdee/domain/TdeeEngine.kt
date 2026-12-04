@@ -77,15 +77,22 @@ class DefaultTdeeEngine(
      * on a hypothetical unchanged reading, collapsed into one step.)
      * For a daily logger dtDays = 1 and αEff = α — identical to the old behavior.
      * Non-weigh-in days still carry the value forward, so the series is dense.
+     *
+     * Restart after a break: when the weigh-in is the first one after a tracking gap
+     * ([DataGaps.restartsTrend]), the EMA restarts at that reading instead of blending it with
+     * the pre-gap trend. Otherwise up to (1 − α)^dt of the old trend would leak into the new
+     * segment and slowly drift the trend by part of the gap's weight change.
      */
-    private val emaByDay: Map<LocalDate, Double> by lazy {
+    private val trend: Pair<Map<LocalDate, Double>, List<LocalDate>> by lazy {
         val daily = dailyWeights
-        if (daily.isEmpty()) return@lazy emptyMap()
+        if (daily.isEmpty()) return@lazy emptyMap<LocalDate, Double>() to emptyList()
         val firstDay = daily.keys.min()
         val endDay = daily.keys.max()
+        val gaps = DataGaps.intakeGaps(completeIntakeDays, firstDataDay!!, endDay)
 
         val alpha = 2.0 / (profile.smoothingWindowDays + 1)
         val series = LinkedHashMap<LocalDate, Double>()
+        val restarts = ArrayList<LocalDate>()
         var ema = daily.getValue(firstDay)
         series[firstDay] = ema
         var lastWeighDay = firstDay
@@ -93,15 +100,44 @@ class DefaultTdeeEngine(
         while (!day.isAfter(endDay)) {
             val w = daily[day]
             if (w != null) {
-                val dtDays = ChronoUnit.DAYS.between(lastWeighDay, day).toDouble()
-                val alphaEff = 1 - (1 - alpha).pow(dtDays)
-                ema = alphaEff * w + (1 - alphaEff) * ema
+                if (DataGaps.restartsTrend(lastWeighDay, day, gaps)) {
+                    ema = w
+                    restarts.add(day)
+                } else {
+                    val dtDays = ChronoUnit.DAYS.between(lastWeighDay, day).toDouble()
+                    val alphaEff = 1 - (1 - alpha).pow(dtDays)
+                    ema = alphaEff * w + (1 - alphaEff) * ema
+                }
                 lastWeighDay = day
             }
             series[day] = ema
             day = day.plusDays(1)
         }
-        series
+        series to restarts
+    }
+
+    private val emaByDay: Map<LocalDate, Double> get() = trend.first
+
+    /** Log-days on which the trend restarted after a tracking gap, in order. */
+    val trendRestartDays: List<LocalDate> get() = trend.second
+
+    /**
+     * First log-day of the unbroken trend that contains [asOf]: the latest restart on or before
+     * it, else the first weigh-in day. Null when there are no weigh-ins. Measure trend slopes
+     * from no earlier than this day, so a slope never spans a break.
+     */
+    fun trendSegmentStart(asOf: Instant): LocalDate? {
+        val day = logDay(asOf)
+        return trendRestartDays.lastOrNull { !it.isAfter(day) } ?: firstAggregatedDay
+    }
+
+    private val completeIntakeDays: Set<LocalDate> by lazy {
+        intake.filter { it.complete }.mapTo(HashSet()) { it.date }
+    }
+
+    /** Earliest day with a weigh-in or complete intake; gap detection starts here. */
+    private val firstDataDay: LocalDate? by lazy {
+        listOfNotNull(firstAggregatedDay, completeIntakeDays.minOrNull()).minOrNull()
     }
 
     /**
@@ -184,27 +220,42 @@ class DefaultTdeeEngine(
         val span = ChronoUnit.DAYS.between(windowStart, windowEnd).toInt()
         if (span < 1) return Empirical(null, 0, 0, 0)
 
-        val emaEnd = emaAt(windowEnd)
-        val emaStart = emaAt(windowStart)
-        if (emaEnd == null || emaStart == null) return Empirical(null, span, 0, 0)
-
+        // Split the window at tracking gaps and pool the energy balance over the segments:
+        //   TDEE = (Σ span_s·Ī_s − ρ·Σ ΔE_s) / Σ span_s
+        // With no gap this is the single-window form Ī − ρ·ΔE/span. A segment that follows a gap
+        // starts at its first weigh-in, because the trend before that is the stale pre-gap value.
+        val gaps = DataGaps.intakeGaps(completeIntakeDays, firstDataDay!!, windowEnd)
         val intakeByDay = intake.associateBy { it.date }
+        var spanSum = 0
+        var balanceSum = 0.0
         var dataDays = 0
-        val completeKcals = ArrayList<Double>()
-        var day = windowStart
-        while (!day.isAfter(windowEnd)) {
-            val di = intakeByDay[day]
-            if (di != null && di.complete) {
-                completeKcals.add(di.kcal)
-                if (emaAt(day) != null) dataDays++
-            }
-            day = day.plusDays(1)
+        var intakeDays = 0
+        fun addSegment(a: LocalDate, b: LocalDate) {
+            val afterGap = gaps.any { it.endInclusive == a.minusDays(1) }
+            val start = if (afterGap) daily.keys.filter { !it.isBefore(a) && !it.isAfter(b) }.minOrNull() ?: return
+                else a
+            val segSpan = ChronoUnit.DAYS.between(start, b).toInt()
+            if (segSpan < 1) return
+            val emaStart = emaAt(start) ?: return
+            val emaEnd = emaAt(b) ?: return
+            val kcals = generateSequence(start) { it.plusDays(1) }.takeWhile { !it.isAfter(b) }
+                .mapNotNull { d -> intakeByDay[d]?.takeIf { it.complete }?.kcal }.toList()
+            if (kcals.isEmpty()) return
+            spanSum += segSpan
+            balanceSum += segSpan * kcals.average() - (emaEnd - emaStart) * profile.energyDensityKcalPerKg
+            dataDays += kcals.size // every day here is on/after a weigh-in, so its EMA is defined
+            intakeDays += kcals.size
         }
-        if (completeKcals.isEmpty()) return Empirical(null, span, dataDays, 0)
+        var cursor = windowStart
+        for (gap in gaps) {
+            if (gap.endInclusive.isBefore(cursor)) continue
+            if (gap.start.isAfter(cursor)) addSegment(cursor, gap.start.minusDays(1))
+            cursor = gap.endInclusive.plusDays(1)
+        }
+        if (!cursor.isAfter(windowEnd)) addSegment(cursor, windowEnd)
 
-        val avgIntake = completeKcals.average()
-        val storedKcalPerDay = (emaEnd - emaStart) * profile.energyDensityKcalPerKg / span
-        return Empirical(avgIntake - storedKcalPerDay, span, dataDays, completeKcals.size)
+        if (spanSum == 0) return Empirical(null, span, dataDays, 0)
+        return Empirical(balanceSum / spanSum, spanSum, dataDays, intakeDays)
     }
 
     override fun estimateAt(asOf: Instant): TdeeEstimate {

@@ -493,4 +493,52 @@ class TdeeRepositoryChartTest {
             result.expectedPace is Projection.Unreachable,
         )
     }
+
+    // -----------------------------------------------------------------------
+    // Tracking gaps
+    // -----------------------------------------------------------------------
+
+    /**
+     * 40 days logged (weight 90 → 87 kg), a 37-day break in both streams, then 3 days back at
+     * 95 kg. The trend restarts on the first day back (today − 3).
+     */
+    private suspend fun seedBreak() {
+        seedProfile()
+        for (n in 80 downTo 41) {
+            val d = today.minusDays(n.toLong())
+            insertWeight(d, 90.0 - (80 - n) * 3.0 / 39)
+            insertFood(d, 2000.0)
+        }
+        for (n in 3 downTo 1) {
+            val d = today.minusDays(n.toLong())
+            insertWeight(d, 95.0)
+            insertFood(d, 2000.0)
+        }
+    }
+
+    @Test
+    fun `weightSeries marks the days between the last weigh-in and the restart as a break`() = runTest {
+        seedBreak()
+        val byDate = repo.weightSeries().associateBy { it.date }
+        assertTrue(!byDate.getValue(today.minusDays(41)).inBreak)
+        assertTrue((40 downTo 4).all { byDate.getValue(today.minusDays(it.toLong())).inBreak })
+        assertTrue(!byDate.getValue(today.minusDays(3)).inBreak)
+    }
+
+    @Test
+    fun `weightProjection holds the measured paces until a week after a break`() = runTest {
+        seedBreak()
+        val result = repo.weightProjection()!!
+        // Before: the 14-day lookback read the 8 kg jump across the gap as +0.6 kg/day.
+        assertEquals(Projection.Unreachable(PACE_NEEDS_DATA), result.currentPace)
+        assertEquals(Projection.Unreachable(PACE_NEEDS_DATA), result.expectedPace)
+    }
+
+    @Test
+    fun `check-in trend change does not span a break`() = runTest {
+        seedBreak()
+        val proposal = repo.proposeCheckin()
+        // Weight is flat since the restart; before, this showed the whole gap (+17 lb).
+        assertEquals(0.0, proposal.trendChangeLb, 0.01)
+    }
 }
