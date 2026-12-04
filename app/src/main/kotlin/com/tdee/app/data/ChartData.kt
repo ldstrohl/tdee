@@ -14,11 +14,14 @@ import java.time.LocalDate
  * @param rawKg that day's first-of-day measurement in kg, or null if no measurement was recorded.
  * @param emaKg EMA trend weight in kg as produced by the engine for that day. Always present for
  *   every day from the first measurement through today.
+ * @param inBreak true for the days of a tracking gap, between the last weigh-in before it and the
+ *   trend restart after it. The trend there is unknown, so the chart does not draw it.
  */
 data class DayWeightPoint(
     val date: LocalDate,
     val rawKg: Double?,
     val emaKg: Double,
+    val inBreak: Boolean = false,
 )
 
 // ---------------------------------------------------------------------------

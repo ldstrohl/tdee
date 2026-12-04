@@ -35,6 +35,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tdee.app.data.PACE_NEEDS_DATA
 import com.tdee.app.ui.theme.ChartColors
 import com.tdee.app.ui.theme.LocalChartColors
 import com.tdee.domain.KG_TO_LB
@@ -334,10 +335,14 @@ internal fun DrawScope.drawTrendChart(
         // ---- EMA polyline (stroke-width 3 at reference width) ----
         if (points.size >= 2) {
             val path = Path()
-            points.forEachIndexed { i, p ->
+            var penDown = false
+            for (p in points) {
+                // A tracking gap ends the line; it starts again at the trend restart.
+                if (p.inBreak) { penDown = false; continue }
                 val x = xOf(p.date)
                 val y = yOf(p.emaLb)
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                if (penDown) path.lineTo(x, y) else path.moveTo(x, y)
+                penDown = true
             }
             drawPath(path, color = colors.emaLine, style = Stroke(width = 3f * scale))
         }
@@ -468,9 +473,11 @@ internal fun DrawScope.drawTrendChart(
         }
 
         // Non-reachable current pace: left-anchored "not on track" note near the "now" line.
-        if (projReady.currentPace is PaceUi.Unreachable && xVisible(nowX)) {
+        val unreachable = projReady.currentPace as? PaceUi.Unreachable
+        if (unreachable != null && xVisible(nowX)) {
+            val note = if (unreachable.reason == PACE_NEEDS_DATA) PACE_NEEDS_DATA else "not on track"
             val noteM = textMeasurer.measure(
-                "current pace: not on track",
+                "current pace: $note",
                 TextStyle(fontSize = 9.sp, color = colors.projectionCurrent),
             )
             drawText(noteM, topLeft = Offset(nowX + 4f, mt + ph - noteM.size.height - 4f))

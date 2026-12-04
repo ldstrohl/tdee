@@ -246,9 +246,13 @@ class TdeeRepository(
         }.map { it.kcal }
         val last7AvgIntakeKcal = if (completeKcals.isEmpty()) null else completeKcals.average()
 
-        // EMA change over the last 7 days (lb): trend now minus trend a week ago.
-        val sevenDaysAgo = now.minusSeconds(7 * 24 * 3600L)
-        val trendChangeKg = engine.weightTrendAt(now) - engine.weightTrendAt(sevenDaysAgo)
+        // EMA change over the last 7 days (lb): trend now minus trend a week ago, or minus the
+        // trend restart if that is more recent, so the change never spans a tracking gap.
+        val segmentStart = engine.trendSegmentStart(now)
+        val weekAgo = today.minusDays(7)
+        val fromDay = if (segmentStart != null && segmentStart.isAfter(weekAgo)) segmentStart else weekAgo
+        val trendChangeKg = engine.weightTrendAt(now) -
+            engine.weightTrendAt(logDayStart(fromDay, profile.dayStartHour))
         val trendChangeLb = kgToLb(trendChangeKg)
 
         val current = targetDao.getLatest(uid)?.toTargets()
@@ -1197,6 +1201,7 @@ class TdeeRepository(
      * [DayWeightPoint.rawKg] is the first-of-day (earliest timestamp) raw weight for that day,
      * or null if no measurement was recorded on that day.
      * [DayWeightPoint.emaKg] is the engine EMA at that day — always present.
+     * [DayWeightPoint.inBreak] marks the days of a tracking gap, where the chart draws no trend.
      *
      * Note: builds a [DefaultTdeeEngine] and queries it once per day — O(N²) in the number of
      * days. Acceptable for MVP; cache via [recomputeTrendCache] amortizes this for display use.
