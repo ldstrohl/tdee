@@ -29,6 +29,7 @@ data class WeightPointLb(
     val date: LocalDate,
     val rawLb: Double?,
     val emaLb: Double,
+    val inBreak: Boolean = false,
 )
 
 /** Projection info in lb display units. */
@@ -240,6 +241,7 @@ internal fun DayWeightPoint.toLb() = WeightPointLb(
     date = date,
     rawLb = rawKg?.let { it * KG_TO_LB },
     emaLb = emaKg * KG_TO_LB,
+    inBreak = inBreak,
 )
 
 internal fun buildProjectionUi(wp: WeightProjection?): ProjectionUi {

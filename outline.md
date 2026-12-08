@@ -240,6 +240,12 @@ it can be dropped and rebuilt at any time (estimates are revisable; see Module 4
   in poisons the estimate. Only `DailyIntake.complete` days count toward `avg_intake`; if too few
   complete days exist in W, the estimate stays in the calibrating regime (below). `energy_density`
   is a named parameter, not an inline literal (see C-notes — composition-aware partitioning later).
+  **Tracking-gap guard:** a run of ≥ 7 log-days with no complete intake is a *gap* (`DataGaps`).
+  The window is split at gaps and the balance is pooled over the segments,
+  `TDEE = (Σ span_s·avg_intake_s − energy_density·Σ trend_delta_s) / Σ span_s`, so the weight change
+  across a gap (no matching intake) never enters the estimate. A segment after a gap starts at its
+  first weigh-in, the EMA restarts there (no blend with the pre-gap trend), and pace/trend-change
+  slopes are measured only within the current segment (no measured pace until it is 7 days old).
 
 * **Cold-start / bootstrap (required):** before ~14 days of paired intake+weight data exist, use
   a formula seed — **Mifflin–St Jeor RMR × activity factor**. Blend linearly from 100% formula at
