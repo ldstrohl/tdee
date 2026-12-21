@@ -1,6 +1,6 @@
 package com.tdee.app.data
 
-import com.tdee.domain.DefaultTdeeEngine
+import com.tdee.domain.KalmanTdeeEngine
 import com.tdee.domain.kgToLb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,10 +57,10 @@ internal class CsvExporter(
                 )
             }
 
-        // Engine for EMA + TDEE per day (kg-based domain).
+        // Engine for trend weight + TDEE per day (kg-based domain).
         val samples = weightEntities.toWeightSamples()
         val intake = foodEntities.toDailyIntake(zone, profile.dayStartHour)
-        val engine = DefaultTdeeEngine(samples, intake, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
 
         val dates = (rawByDay.keys + macrosByDay.keys).toSortedSet()
 

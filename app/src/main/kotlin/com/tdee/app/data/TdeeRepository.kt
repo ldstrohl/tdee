@@ -1,8 +1,8 @@
 package com.tdee.app.data
 
 import com.tdee.domain.DailyIntake
-import com.tdee.domain.DefaultTdeeEngine
 import com.tdee.domain.GoalProjector
+import com.tdee.domain.KalmanTdeeEngine
 import com.tdee.domain.Projection
 import com.tdee.domain.TargetCalculator
 import com.tdee.domain.Targets
@@ -90,7 +90,7 @@ class TdeeRepository(
     // -----------------------------------------------------------------------
 
     /**
-     * Load all data for the current user and build a [DefaultTdeeEngine]. Caller must already be
+     * Load all data for the current user and build a [KalmanTdeeEngine]. Caller must already be
      * on a background thread (the suspend DAO calls satisfy this when used with Room's coroutine
      * dispatcher, but we wrap each public function in withContext(IO) to be explicit).
      */
@@ -107,14 +107,14 @@ class TdeeRepository(
         profileDao, weightDao, foodDao, currentUser, zone, clock, ::logDayStart,
     )
 
-    private suspend fun buildEngine(): Pair<DefaultTdeeEngine, UserProfile> {
+    private suspend fun buildEngine(): Pair<KalmanTdeeEngine, UserProfile> {
         val uid = currentUser.userId()
         val profileEntity = profileDao.get(uid)
             ?: throw IllegalStateException("No user profile")
         val profile = profileEntity.toDomain()
         val samples = weightDao.getAll(uid).toWeightSamples()
         val intake = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        return DefaultTdeeEngine(samples, intake, profile, zone) to profile
+        return KalmanTdeeEngine(samples, intake, profile, zone) to profile
     }
 
     /** Estimate + trend weight from a single [buildEngine] call, evaluated at [clock]'s current instant. */
@@ -125,7 +125,7 @@ class TdeeRepository(
     )
 
     /**
-     * Builds the engine once and evaluates both [TdeeEstimate] and EMA trend weight at [clock]'s
+     * Builds the engine once and evaluates both [TdeeEstimate] and trend weight at [clock]'s
      * current instant. Shared by [currentEstimate], [currentTrendKg], [proposedTargets], and
      * [dashboardSnapshot] so their semantics can't drift apart.
      */
@@ -144,7 +144,7 @@ class TdeeRepository(
         computeEngineSnapshot().estimate
     }
 
-    /** Returns the current EMA trend weight in kg evaluated at [clock]'s current instant. */
+    /** Returns the current trend weight in kg evaluated at [clock]'s current instant. */
     suspend fun currentTrendKg(): Double = withContext(ioDispatcher) {
         computeEngineSnapshot().trendKg
     }
@@ -159,7 +159,7 @@ class TdeeRepository(
     }
 
     /**
-     * The dashboard's one-shot read model: current [TdeeEstimate], EMA trend weight (kg), and the
+     * The dashboard's one-shot read model: current [TdeeEstimate], trend weight (kg), and the
      * active [Targets] (latest [TargetPeriodEntity], falling back to the live engine proposal) —
      * all derived from a single engine build instead of the three separate calls
      * [currentEstimate]/[currentTrendKg]/[activeTargets] would each perform on their own.
@@ -221,12 +221,12 @@ class TdeeRepository(
 
     /**
      * Builds the read-model a check-in screen shows: current TDEE, a 7-day summary
-     * (avg complete-day intake + EMA trend change in lb), the active period's targets (or null),
+     * (avg complete-day intake + trend change in lb), the active period's targets (or null),
      * and the live engine-proposed targets.
      *
      * The 7-day window matches the engine's convention: it ends the day BEFORE today's log-day
      * (the in-progress day is excluded). `last7AvgIntakeKcal` averages COMPLETE intake days in
-     * `[today-7 .. today-1]`; `trendChangeLb` is EMA(today) − EMA(today − 7 days) converted to lb.
+     * `[today-7 .. today-1]`; `trendChangeLb` is trend(today) − trend(today − 7 days) converted to lb.
      */
     suspend fun proposeCheckin(): CheckinProposal = withContext(ioDispatcher) {
         val uid = currentUser.userId()
@@ -246,7 +246,7 @@ class TdeeRepository(
         }.map { it.kcal }
         val last7AvgIntakeKcal = if (completeKcals.isEmpty()) null else completeKcals.average()
 
-        // EMA change over the last 7 days (lb): trend now minus trend a week ago, or minus the
+        // Trend change over the last 7 days (lb): trend now minus trend a week ago, or minus the
         // trend restart if that is more recent, so the change never spans a tracking gap.
         val segmentStart = engine.trendSegmentStart(now)
         val weekAgo = today.minusDays(7)
@@ -321,14 +321,12 @@ class TdeeRepository(
      * Rebuilds [WeightTrendCacheEntity] rows for every log-day from the first aggregated
      * weight day through the current log-day (inclusive) for the current user.
      *
-     * Each row stores the EMA trend weight and TDEE estimate that the engine produces
+     * Each row stores the trend weight and TDEE estimate that the engine produces
      * when queried at an instant that maps to that log-day (specifically: midnight of
      * that date in [zone] shifted forward by [UserProfile.dayStartHour] hours, which
      * lands exactly at the start of the log-day boundary).
      *
-     * Note: this is O(N²) — the engine rebuilds its full EMA series for each day.
-     * That cost is intentional for MVP; the cache exists precisely to amortize it for
-     * display consumers.
+     * The engine runs its filter once (O(N)) and each day is a lookup.
      *
      * No-op if there are no weight samples.
      */
@@ -342,7 +340,7 @@ class TdeeRepository(
 
         if (samples.isEmpty()) return@withContext
 
-        val engine = DefaultTdeeEngine(samples, intake, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
 
         // Determine iteration range: first measured day through current log-day.
         val firstDay = samples.minOf { it.t }
@@ -1200,11 +1198,10 @@ class TdeeRepository(
      *
      * [DayWeightPoint.rawKg] is the first-of-day (earliest timestamp) raw weight for that day,
      * or null if no measurement was recorded on that day.
-     * [DayWeightPoint.emaKg] is the engine EMA at that day — always present.
+     * [DayWeightPoint.emaKg] is the engine trend weight at that day — always present.
      * [DayWeightPoint.inBreak] marks the days of a tracking gap, where the chart draws no trend.
      *
-     * Note: builds a [DefaultTdeeEngine] and queries it once per day — O(N²) in the number of
-     * days. Acceptable for MVP; cache via [recomputeTrendCache] amortizes this for display use.
+     * Note: builds a [KalmanTdeeEngine] (one O(N) filter pass) and reads it once per day.
      *
      * Returns an empty list when no weight samples exist.
      */
@@ -1215,7 +1212,7 @@ class TdeeRepository(
      *
      * [DayExpenditurePoint.intakeKcal] is the logged kcal for that day if the day had at least one
      * food entry (complete=true in the engine's DailyIntake), or null otherwise. Never zero-filled.
-     * [DayExpenditurePoint.tdeeKcal] and [calibrating] come from [DefaultTdeeEngine.estimateAt].
+     * [DayExpenditurePoint.tdeeKcal] and [calibrating] come from [KalmanTdeeEngine.estimateAt].
      *
      * Returns an empty list when no weight samples exist.
      */
@@ -1234,7 +1231,7 @@ class TdeeRepository(
      *   date, weight_lb, smoothed_weight_lb, calories_kcal, protein_g, fat_g, carb_g, tdee_kcal
      *
      *   - weight_lb           that day's raw (first-of-day) weight kg→lb, blank if none that day.
-     *   - smoothed_weight_lb  the engine EMA kg→lb for that day.
+     *   - smoothed_weight_lb  the engine trend weight kg→lb for that day.
      *   - calories_kcal /
      *     protein_g / fat_g /
      *     carb_g              sums of that day's non-deleted food entries; blank when the day had
@@ -1346,9 +1343,9 @@ class TdeeRepository(
      * Returns a [WeightProjection] when the user has set a goal weight, or null otherwise.
      *
      * [WeightProjection.goalPace] projects arrival using the profile's [UserProfile.goalRateKgPerWeek].
-     * [WeightProjection.currentPace] projects arrival using the recent EMA slope over a short
+     * [WeightProjection.currentPace] projects arrival using the recent trend slope over a short
      *   lookback (NOT the 180-day empirical TDEE window, which would smear "current" into a
-     *   6-month average):  rate = (EMA_today − EMA_(today − lookback)) / lookback kg/day.
+     *   6-month average):  rate = (trend_today − trend_(today − lookback)) / lookback kg/day.
      *
      * A flat or adverse current pace produces [Projection.Unreachable] for [currentPace].
      */

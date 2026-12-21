@@ -58,7 +58,8 @@ data class KalmanParams(
  * small beside σ_Ub.)
  *
  * Weigh-in: z = W + b + v, var v = σ_v². The filter starts at the first weigh-in with
- * W diffuse, T ~ N(Mifflin, σ_T0²). [estimateAt] reads the posterior after that day's weigh-in, so it
+ * W diffuse, T ~ N(Mifflin, σ_T0²). At a trend restart (a break in both streams, [DataGaps]) W is
+ * made diffuse again. [estimateAt] reads the posterior after that day's weigh-in, so it
  * uses intake only through the day before (the in-progress day is excluded).
  * [weightTrendAt] is W, the mass without the water offset.
  */
@@ -78,6 +79,9 @@ class KalmanTdeeEngine(
         listOfNotNull(weighIns.keys.max(), loggedKcal.keys.maxOrNull()?.plusDays(1)).max()
     }
 
+    /** First logged day the filter uses. Through that day the estimate is still the formula prior. */
+    private val firstLoggedDay: LocalDate? = firstDay?.let { f -> loggedKcal.keys.filter { !it.isBefore(f) }.minOrNull() }
+
     /**
      * Filter state on a day. [prevLogged]: the day before had logged intake. [delta]: expected
      * intake − TDEE of the current unlogged run. Arrays are never mutated after construction.
@@ -92,15 +96,19 @@ class KalmanTdeeEngine(
         val z0 = weighIns.getValue(start)
         var s = State(
             x = doubleArrayOf(z0, mifflinTdee(profile, z0, start.year), 0.0, 0.0),
-            p = diag(100.0, sq(params.priorTdeeSdKcal), sq(params.waterSdKg), sq(params.unloggedOffsetSdKcal)),
+            p = diag(DIFFUSE_MASS_VAR, sq(params.priorTdeeSdKcal), sq(params.waterSdKg), sq(params.unloggedOffsetSdKcal)),
             prevLogged = true,
             delta = 0.0,
         )
         val out = LinkedHashMap<LocalDate, State>()
+        val restarts = trendRestartDays.toHashSet()
         var day = start
         val end = lastDay!!
         while (!day.isAfter(end)) {
-            weighIns[day]?.let { s = update(s, it) }
+            weighIns[day]?.let {
+                if (day in restarts) s = forgetMass(s)
+                s = update(s, it)
+            }
             out[day] = s
             s = advance(s, day)
             day = day.plusDays(1)
@@ -137,13 +145,26 @@ class KalmanTdeeEngine(
         return if (kcals.isEmpty()) 0.0 else kcals.average() - tdee
     }
 
+    /**
+     * Log-days on which the weight trend restarts after a break in tracking ([DataGaps]): mass is
+     * forgotten there, charts leave the break out, and slopes must not span it.
+     */
+    val trendRestartDays: List<LocalDate> by lazy { DataGaps.trendRestartDays(weighIns.keys, loggedKcal.keys) }
+
+    /** First log-day of the unbroken trend that contains [asOf], or null with no weigh-ins. */
+    fun trendSegmentStart(asOf: Instant): LocalDate? {
+        val day = logDay(asOf, profile, zone)
+        return trendRestartDays.lastOrNull { !it.isAfter(day) } ?: firstDay
+    }
+
     override fun weightTrendAt(asOf: Instant): Double =
         stateAt(logDay(asOf, profile, zone))?.x?.get(0)
             ?: samples.maxByOrNull { it.t }?.kg
             ?: Double.NaN
 
     override fun estimateAt(asOf: Instant): TdeeEstimate {
-        val s = stateAt(logDay(asOf, profile, zone))
+        val day = logDay(asOf, profile, zone)
+        val s = stateAt(day)
             ?: return TdeeEstimate(
                 valueKcal = mifflinTdee(profile, weightTrendAt(asOf), asOf.atZone(zone).year),
                 method = TdeeMethod.FORMULA,
@@ -154,10 +175,24 @@ class KalmanTdeeEngine(
         val calibrating = sd > params.calibratingSdKcal
         return TdeeEstimate(
             valueKcal = s.x[1],
-            method = if (calibrating) TdeeMethod.BLEND else TdeeMethod.EMPIRICAL,
+            method = when {
+                firstLoggedDay?.isBefore(day) != true -> TdeeMethod.FORMULA
+                calibrating -> TdeeMethod.BLEND
+                else -> TdeeMethod.EMPIRICAL
+            },
             uncertaintyKcal = sd,
             calibrating = calibrating,
         )
+    }
+
+    /**
+     * After a break in both streams, mass is unknown again, as at the start: W diffuse and
+     * uncorrelated, so the first weigh-in back sets the trend and does not move TDEE.
+     */
+    private fun forgetMass(st: State): State {
+        val p = Array(N) { i -> DoubleArray(N) { j -> if (i == 0 || j == 0) 0.0 else st.p[i][j] } }
+        p[0][0] = DIFFUSE_MASS_VAR
+        return State(st.x, p, st.prevLogged, st.delta)
     }
 
     /** Scalar weigh-in update, H = [1, 0, 1, 0], Joseph form (keeps P symmetric positive definite). */
@@ -223,6 +258,9 @@ class KalmanTdeeEngine(
 
     private companion object {
         const val N = 4
+
+        /** Variance of an unknown mass (kg²): (10 kg)². */
+        const val DIFFUSE_MASS_VAR = 100.0
 
         fun sq(v: Double) = v * v
 

@@ -7,7 +7,7 @@ truth for requirements/decisions; this file is operational guidance.
 
 ## Architecture (two Gradle modules)
 - **`:domain`** — pure Kotlin **JVM** library, **zero Android deps** (kotlin stdlib + `java.time` only).
-  Holds the math: `TdeeEngine` (interface = the future-EKF seam) + `DefaultTdeeEngine`,
+  Holds the math: `TdeeEngine` interface + `KalmanTdeeEngine` (the app's engine) + `DefaultTdeeEngine` (earlier windowed engine),
   `TargetCalculator`, `GoalProjector`, and `Types.kt`. Tests are fast JUnit5, run with no SDK.
 - **`:app`** — Android app. Room data layer in `com.tdee.app.data` (entities suffixed `*Entity`,
   DAOs, `AppDatabase`, `Converters`, `Mappers`, `TdeeRepository`) + Compose UI. Tests use Robolectric.
@@ -111,7 +111,9 @@ dates — Module 10 manual pre-seed) → **Check-in** (Module 8: active `TargetP
 weekly-due, manual target edits apply immediately) → **Health Connect** (Module 3 + weight-history
 pre-seed): permission flow, Connect-in-Settings, foreground + WorkManager sync → **Export** (Module 7:
 per-day CSV dump → Settings share-sheet via FileProvider). All verified on the emulator
-in light & dark.
+in light & dark. → **Kalman filter engine** (`KalmanTdeeEngine`: 4-state linear KF, mass/TDEE/water/break
+offset; defaults tuned by MLE on a real log). The prototype + backtest live in gitignored `reports/kalman_*`,
+`reports/kf_core.py` with the real log in gitignored `sample/` (the repo is public; never commit them).
 
 **Charts are Compose Canvas, not Vico** (full design fidelity, no dep). Geometry/look reference:
 `design/charts.html` + `design/charts_gen.py`. `seedSampleData()` (debug-only button on Insights) loads

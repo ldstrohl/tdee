@@ -2,7 +2,7 @@ package com.tdee.app.data
 
 import androidx.room.Room
 import com.tdee.domain.ActivityLevel
-import com.tdee.domain.DefaultTdeeEngine
+import com.tdee.domain.KalmanTdeeEngine
 import com.tdee.domain.Projection
 import com.tdee.domain.Sex
 import com.tdee.domain.TdeeMethod
@@ -291,7 +291,7 @@ class TdeeRepositoryTest {
         val intake = db.foodEntryDao().getActive(userId).toDailyIntake(zone, 0)
         val profileEntity = db.userProfileDao().get(userId)!!
         val profile = profileEntity.toDomain()
-        val engine = DefaultTdeeEngine(samples, intake, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
 
         // Instant that maps to spotDay's log-day: midnight + 0 hours (dayStartHour=0).
         val spotInstant = spotDay.atStartOfDay(zone).toInstant()

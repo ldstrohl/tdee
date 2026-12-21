@@ -8,12 +8,12 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Time-queryable TDEE/weight-trend engine. This interface is the EKF seam:
- * a future Extended-Kalman-Filter engine is simply another implementation,
- * with all windowing/blend/aggregation logic hidden behind these two queries.
+ * Time-queryable TDEE/weight-trend engine. Implementations: [KalmanTdeeEngine] (the app's engine)
+ * and [DefaultTdeeEngine] (the earlier windowed engine), with all filtering/windowing/aggregation
+ * logic hidden behind these two queries.
  */
 interface TdeeEngine {
-    /** EMA trend weight in kg evaluated at the log-day containing [asOf]. */
+    /** Trend weight in kg evaluated at the log-day containing [asOf]. */
     fun weightTrendAt(asOf: Instant): Double
 
     /** TDEE estimate evaluated as of [asOf]. */
@@ -94,16 +94,15 @@ class DefaultTdeeEngine(
      * the pre-gap trend. Otherwise up to (1 − α)^dt of the old trend would leak into the new
      * segment and slowly drift the trend by part of the gap's weight change.
      */
-    private val trend: Pair<Map<LocalDate, Double>, List<LocalDate>> by lazy {
+    private val emaByDay: Map<LocalDate, Double> by lazy {
         val daily = dailyWeights
-        if (daily.isEmpty()) return@lazy emptyMap<LocalDate, Double>() to emptyList()
+        if (daily.isEmpty()) return@lazy emptyMap<LocalDate, Double>()
         val firstDay = daily.keys.min()
         val endDay = daily.keys.max()
-        val gaps = DataGaps.intakeGaps(completeIntakeDays, firstDataDay!!, endDay)
+        val restarts = trendRestartDays.toHashSet()
 
         val alpha = 2.0 / (profile.smoothingWindowDays + 1)
         val series = LinkedHashMap<LocalDate, Double>()
-        val restarts = ArrayList<LocalDate>()
         var ema = daily.getValue(firstDay)
         series[firstDay] = ema
         var lastWeighDay = firstDay
@@ -111,9 +110,8 @@ class DefaultTdeeEngine(
         while (!day.isAfter(endDay)) {
             val w = daily[day]
             if (w != null) {
-                if (DataGaps.restartsTrend(lastWeighDay, day, gaps)) {
+                if (day in restarts) {
                     ema = w
-                    restarts.add(day)
                 } else {
                     val dtDays = ChronoUnit.DAYS.between(lastWeighDay, day).toDouble()
                     val alphaEff = 1 - (1 - alpha).pow(dtDays)
@@ -124,13 +122,11 @@ class DefaultTdeeEngine(
             series[day] = ema
             day = day.plusDays(1)
         }
-        series to restarts
+        series
     }
 
-    private val emaByDay: Map<LocalDate, Double> get() = trend.first
-
     /** Log-days on which the trend restarted after a tracking gap, in order. */
-    val trendRestartDays: List<LocalDate> get() = trend.second
+    val trendRestartDays: List<LocalDate> by lazy { DataGaps.trendRestartDays(dailyWeights.keys, completeIntakeDays) }
 
     /**
      * First log-day of the unbroken trend that contains [asOf]: the latest restart on or before

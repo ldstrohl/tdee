@@ -193,6 +193,14 @@ class KalmanTdeeEngineTest {
         }
         // The break itself shows as uncertainty.
         assertTrue(plain.estimateAt(at(d0.plusDays(159))).uncertaintyKcal > plain.estimateAt(at(d0.plusDays(119))).uncertaintyKcal)
+        // Break markers match the windowed engine: the trend restarts at the first weigh-in after it.
+        assertEquals(listOf(d0.plusDays(160)), plain.trendRestartDays)
+        assertEquals(d0.plusDays(160), plain.trendSegmentStart(at(d0.plusDays(170))))
+        assertEquals(d0, plain.trendSegmentStart(at(d0.plusDays(150))))
+        assertTrue(weighed.trendRestartDays.isEmpty(), "weigh-ins during the break keep one trend")
+        // Mass is forgotten at the restart: the first weigh-in back sets the trend.
+        val back = at(d0.plusDays(160))
+        assertEquals(samples[160].kg + 2.5, regain.weightTrendAt(back), 0.1)
     }
 
     // ---- edges -------------------------------------------------------------------------------
@@ -206,6 +214,12 @@ class KalmanTdeeEngineTest {
         assertTrue(est.calibrating)
         assertEquals(500.0, est.uncertaintyKcal)
         assertEquals(mifflinTdee(profile(), 90.0, 2026), est.valueKcal, 1e-9)
+        // Weigh-ins alone carry no TDEE information: still the formula until a logged day is used.
+        assertEquals(TdeeMethod.FORMULA, engine.estimateAt(at(d0.plusDays(10))).method)
+        val (s2, i2, _) = cleanLog(3)
+        val logged = KalmanTdeeEngine(s2, i2, profile(), zone)
+        assertEquals(TdeeMethod.FORMULA, logged.estimateAt(at(d0)).method)
+        assertEquals(TdeeMethod.BLEND, logged.estimateAt(at(d0.plusDays(1))).method)
     }
 
     @Test
