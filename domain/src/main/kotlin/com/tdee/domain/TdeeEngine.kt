@@ -21,6 +21,34 @@ interface TdeeEngine {
 }
 
 /**
+ * Log-day of [t]: shift back by [UserProfile.dayStartHour] hours before taking the local date, so a
+ * custom day boundary works.
+ */
+internal fun logDay(t: Instant, profile: UserProfile, zone: ZoneId): LocalDate =
+    t.minusSeconds(profile.dayStartHour.toLong() * 3600).atZone(zone).toLocalDate()
+
+/** Each log-day's FIRST (earliest timestamp) weigh-in, in kg, keyed by log-day. */
+internal fun firstWeighInPerDay(samples: List<WeightSample>, profile: UserProfile, zone: ZoneId): Map<LocalDate, Double> {
+    val byDay = HashMap<LocalDate, WeightSample>()
+    for (s in samples) {
+        val day = logDay(s.t, profile, zone)
+        val cur = byDay[day]
+        if (cur == null || s.t.isBefore(cur.t)) byDay[day] = s
+    }
+    return byDay.mapValues { it.value.kg }
+}
+
+/** Mifflin–St Jeor formula seed: RMR at [kg] and the age reached in [year], times the activity multiplier. */
+internal fun mifflinTdee(profile: UserProfile, kg: Double, year: Int): Double {
+    val age = year - profile.birthYear
+    val rmr = when (profile.sex) {
+        Sex.MALE -> 10 * kg + 6.25 * profile.heightCm - 5 * age + 5
+        Sex.FEMALE -> 10 * kg + 6.25 * profile.heightCm - 5 * age - 161
+    }
+    return rmr * profile.activityLevel.multiplier
+}
+
+/**
  * Default windowed engine.
  *
  * Construction takes the raw data, the profile, and an explicit [zone] so that
@@ -37,27 +65,10 @@ class DefaultTdeeEngine(
      * Map an instant to its log-day: shift back by [UserProfile.dayStartHour]
      * hours before taking the local date, so a custom day boundary works.
      */
-    private fun logDay(t: Instant): LocalDate =
-        t.minusSeconds(profile.dayStartHour.toLong() * 3600)
-            .atZone(zone)
-            .toLocalDate()
+    private fun logDay(t: Instant): LocalDate = logDay(t, profile, zone)
 
-    /**
-     * Per-day weight aggregation: reduce each log-day's samples to the FIRST
-     * (earliest timestamp) sample of that day. Returns a sorted map keyed by day.
-     */
-    private fun aggregatedDailyWeights(): Map<LocalDate, Double> {
-        val byDay = HashMap<LocalDate, WeightSample>()
-        for (s in samples) {
-            val day = logDay(s.t)
-            val cur = byDay[day]
-            if (cur == null || s.t.isBefore(cur.t)) byDay[day] = s
-        }
-        return byDay.mapValues { it.value.kg }
-    }
-
-    /** Aggregated daily weights, computed ONCE per engine instance (inputs are immutable). */
-    private val dailyWeights: Map<LocalDate, Double> by lazy { aggregatedDailyWeights() }
+    /** Aggregated daily weights (first weigh-in per log-day), computed ONCE per engine instance. */
+    private val dailyWeights: Map<LocalDate, Double> by lazy { firstWeighInPerDay(samples, profile, zone) }
 
     private val firstAggregatedDay: LocalDate? by lazy { dailyWeights.keys.minOrNull() }
     private val lastAggregatedDay: LocalDate? by lazy { dailyWeights.keys.maxOrNull() }
@@ -163,16 +174,8 @@ class DefaultTdeeEngine(
     }
 
     /** Mifflin–St Jeor formula seed (RMR * activity multiplier). */
-    private fun formulaTdee(asOf: Instant): Double {
-        val age = asOf.atZone(zone).year - profile.birthYear
-        val kg = weightTrendAt(asOf)
-        val cm = profile.heightCm
-        val rmr = when (profile.sex) {
-            Sex.MALE -> 10 * kg + 6.25 * cm - 5 * age + 5
-            Sex.FEMALE -> 10 * kg + 6.25 * cm - 5 * age - 161
-        }
-        return rmr * profile.activityLevel.multiplier
-    }
+    private fun formulaTdee(asOf: Instant): Double =
+        mifflinTdee(profile, weightTrendAt(asOf), asOf.atZone(zone).year)
 
     /**
      * Holder for the empirical computation. [tdee] is null when there is no usable
