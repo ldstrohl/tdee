@@ -12,7 +12,7 @@ import java.time.LocalDate
  * One data point in the weight-over-time chart.
  *
  * @param rawKg that day's first-of-day measurement in kg, or null if no measurement was recorded.
- * @param emaKg EMA trend weight in kg as produced by the engine for that day. Always present for
+ * @param emaKg trend weight in kg as produced by the engine for that day. Always present for
  *   every day from the first measurement through today.
  * @param inBreak true for the days of a tracking gap, between the last weigh-in before it and the
  *   trend restart after it. The trend there is unknown, so the chart does not draw it.
@@ -34,8 +34,8 @@ data class DayWeightPoint(
  * @param intakeKcal that day's logged intake in kcal, or null if the day was not fully logged
  *   (missing/incomplete). Never zero-filled.
  * @param tdeeKcal TDEE estimate in kcal as produced by the engine for that day.
- * @param calibrating true when the engine was still within its initial calibration horizon on that
- *   day (first ~2 weeks of paired data days).
+ * @param calibrating true while the engine's TDEE uncertainty on that day was above its
+ *   calibration threshold (about the first 3 weeks of data).
  */
 data class DayExpenditurePoint(
     val date: LocalDate,
@@ -86,7 +86,7 @@ data class MacroSummary(
  * Dual projection for the goal-weight chart.
  *
  * [goalPace] projects arrival at [goalKg] using the profile's [UserProfile.goalRateKgPerWeek].
- * [currentPace] projects arrival using the slope observed in the recent EMA window.
+ * [currentPace] projects arrival using the slope observed in the recent trend window.
  * [expectedPace] projects arrival using the λ-blended expected rate (recent + long-run) from
  * `PaceEstimator`; [expectedRateKgPerDay] is that blended rate (needed for the P90 cone endpoints).
  *

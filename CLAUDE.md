@@ -7,7 +7,7 @@ truth for requirements/decisions; this file is operational guidance.
 
 ## Architecture (two Gradle modules)
 - **`:domain`** — pure Kotlin **JVM** library, **zero Android deps** (kotlin stdlib + `java.time` only).
-  Holds the math: `TdeeEngine` (interface = the future-EKF seam) + `DefaultTdeeEngine`,
+  Holds the math: `TdeeEngine` interface + `KalmanTdeeEngine` (the app's engine),
   `TargetCalculator`, `GoalProjector`, and `Types.kt`. Tests are fast JUnit5, run with no SDK.
 - **`:app`** — Android app. Room data layer in `com.tdee.app.data` (entities suffixed `*Entity`,
   DAOs, `AppDatabase`, `Converters`, `Mappers`, `TdeeRepository`) + Compose UI. Tests use Robolectric.
@@ -98,11 +98,11 @@ same as the emulator. (An older Android 12 phone used the legacy standalone HC a
 `connect-client 1.1.0` can't drive.)
 
 ## Status
-Done, committed, tested (263 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
+Done, committed, tested (635 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
 layer → `TdeeRepository` → multi-user seam → app DI/plumbing → onboarding → dashboard → routing →
 navigation-compose → manual food + weight logging (`FoodParser` seam) → reactive consumed-vs-target
 dashboard → **light/dark/system theming** (`SettingsScreen`, `ThemeStore`, theme-aware `ChartColors`)
-→ **Insights charts** (Module 5 + 4b): **Trend** (raw + 14-day EMA + always-on goal line + toggleable
+→ **Insights charts** (Module 5 + 4b): **Trend** (raw + filtered trend + always-on goal line + toggleable
 Prediction overlay = goal-pace & current-pace projections to goal with dates), **Expenditure** (intake
 bars + measured-TDEE line + deficit-only shading), **Macro donut** (kcal-share ring + consumed-vs-target
 bars, window selector averaging complete days only) → **Help/FAQ** screen → **Edit Profile**
@@ -111,7 +111,10 @@ dates — Module 10 manual pre-seed) → **Check-in** (Module 8: active `TargetP
 weekly-due, manual target edits apply immediately) → **Health Connect** (Module 3 + weight-history
 pre-seed): permission flow, Connect-in-Settings, foreground + WorkManager sync → **Export** (Module 7:
 per-day CSV dump → Settings share-sheet via FileProvider). All verified on the emulator
-in light & dark.
+in light & dark. → **Kalman filter engine** (`KalmanTdeeEngine`: 4-state linear KF, mass/TDEE/water/break
+offset; defaults tuned by MLE on a real log). The prototype + backtest live in gitignored `reports/kalman_*`,
+`reports/kf_core.py` with the real log in gitignored `sample/` (the repo is public; never commit them).
+The `smoothingWindowDays`/`tdeeWindowDays` profile columns are unused (kept to avoid a Room migration).
 
 **Charts are Compose Canvas, not Vico** (full design fidelity, no dep). Geometry/look reference:
 `design/charts.html` + `design/charts_gen.py`. `seedSampleData()` (debug-only button on Insights) loads

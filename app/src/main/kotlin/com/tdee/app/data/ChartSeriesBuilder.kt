@@ -1,8 +1,8 @@
 package com.tdee.app.data
 
 import com.tdee.domain.DailyIntake
-import com.tdee.domain.DefaultTdeeEngine
 import com.tdee.domain.GoalProjector
+import com.tdee.domain.KalmanTdeeEngine
 import com.tdee.domain.PaceEstimator
 import com.tdee.domain.Projection
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +14,7 @@ import java.time.ZoneId
 
 /**
  * Builds the per-day chart read-models and the goal projection from a freshly built
- * [DefaultTdeeEngine]. Extracted verbatim from [TdeeRepository]; the repository owns the public
+ * [KalmanTdeeEngine]. Extracted verbatim from [TdeeRepository]; the repository owns the public
  * [TdeeRepository.weightSeries], [TdeeRepository.expenditureSeries], and
  * [TdeeRepository.weightProjection] seams and delegates here.
  *
@@ -41,7 +41,7 @@ internal class ChartSeriesBuilder(
 
         val samples = weightEntities.toWeightSamples()
         val intake = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        val engine = DefaultTdeeEngine(samples, intake, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
 
         // Build first-of-day raw weight map using same bucketing rule as the engine:
         // group by log-day, pick the entry with the earliest timestamp within each day.
@@ -80,7 +80,7 @@ internal class ChartSeriesBuilder(
 
         val samples = weightEntities.toWeightSamples()
         val intakeList = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        val engine = DefaultTdeeEngine(samples, intakeList, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intakeList, profile, zone)
 
         val intakeByDay: Map<LocalDate, DailyIntake> = intakeList.associateBy { it.date }
         val firstDay = samples.minOf { logDay(it.t, zone, profile.dayStartHour) }
@@ -114,7 +114,7 @@ internal class ChartSeriesBuilder(
 
         val samples = weightDao.getAll(uid).toWeightSamples()
         val intakeList = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        val engine = DefaultTdeeEngine(samples, intakeList, profile, zone)
+        val engine = KalmanTdeeEngine(samples, intakeList, profile, zone)
 
         val now = clock.instant()
         val currentTrendKg = engine.weightTrendAt(now)
@@ -129,8 +129,8 @@ internal class ChartSeriesBuilder(
             zone = zone,
         )
 
-        // Current pace: slope of the EMA trend over a short recent lookback so it reflects the
-        // latest trend, not the 180-day empirical TDEE averaging window.
+        // Current pace: slope of the trend over a short recent lookback so it reflects the
+        // latest trend, not the whole history.
         // Slopes are measured only within the unbroken trend: a lookback that crossed a tracking
         // gap would read the whole gap's weight change as a few days of pace.
         val today = logDay(now, zone, profile.dayStartHour)

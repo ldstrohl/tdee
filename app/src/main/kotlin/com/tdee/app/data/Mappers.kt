@@ -9,10 +9,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Map an instant to its log-day using the same rule as [com.tdee.domain.DefaultTdeeEngine]:
+ * Map an instant to its log-day using the same rule as the engine:
  *   shift back by dayStartHour hours, then take the local date in the given zone.
  *
- * This is intentionally byte-for-byte identical to the engine's private logDay():
+ * This is intentionally byte-for-byte identical to the engine's internal logDay():
  *   t.minusSeconds(dayStartHour * 3600L).atZone(zone).toLocalDate()
  */
 fun logDay(t: Instant, zone: ZoneId, dayStartHour: Int): LocalDate =
@@ -82,9 +82,6 @@ fun UserProfileEntity.toDomain(): UserProfile = UserProfile(
     proteinGPerKg = proteinGPerKg,
     fatPctOfCalories = fatPctOfCalories,
     dayStartHour = dayStartHour,
-    smoothingWindowDays = smoothingWindowDays,
-    // tdeeWindowDays intentionally omitted — the empirical window is an engine constant
-    // (180 d), not user-configurable data, so use the domain default rather than the
-    // legacy persisted value (the tdeeWindowDays column is now vestigial).
-    // energyDensityKcalPerKg likewise omitted — uses domain default of 7700.0.
+    // smoothingWindowDays and tdeeWindowDays are vestigial columns: the Kalman engine has no windows.
+    // energyDensityKcalPerKg omitted — uses domain default of 7700.0.
 )

@@ -538,7 +538,8 @@ class TdeeRepositoryChartTest {
     fun `check-in trend change does not span a break`() = runTest {
         seedBreak()
         val proposal = repo.proposeCheckin()
-        // Weight is flat since the restart; before, this showed the whole gap (+17 lb).
-        assertEquals(0.0, proposal.trendChangeLb, 0.01)
+        // Weight is flat since the restart; before, this showed the whole gap (+17 lb). The filter
+        // still expects a little loss from the logged deficit, so the change is near zero, not zero.
+        assertEquals(0.0, proposal.trendChangeLb, 0.5)
     }
 }

@@ -49,8 +49,6 @@ data class UserProfile(
     val proteinGPerKg: Double = 2.0,
     val fatPctOfCalories: Double = 0.25,
     val dayStartHour: Int = 0,
-    val smoothingWindowDays: Int = 14,
-    val tdeeWindowDays: Int = 180,
     val energyDensityKcalPerKg: Double = 7700.0,
 )
 
@@ -72,13 +70,9 @@ enum class TdeeMethod { FORMULA, BLEND, EMPIRICAL }
 /**
  * A TDEE estimate.
  *
- * @param uncertaintyKcal the posterior standard error in kcal from the
- *   inverse-variance combine of the formula prior and the empirical estimate
- *   (sqrt(1/(w_f+w_e))). A stable physical unit a future EKF posterior SE can slot into.
- * @param calibrating true during the initial calibration horizon (fewer than
- *   ~2 weeks of paired data days) — a UX signal that the estimate is still
- *   settling, kept deliberately short since inverse-variance shrinkage makes the
- *   estimate trustworthy well before the 180-day averaging window fills.
+ * @param uncertaintyKcal the posterior standard deviation of the TDEE in kcal.
+ * @param calibrating true while [uncertaintyKcal] is above [KalmanParams.calibratingSdKcal]:
+ *   a UX signal that the estimate is still settling.
  */
 data class TdeeEstimate(
     val valueKcal: Double,

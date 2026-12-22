@@ -40,4 +40,16 @@ object DataGaps {
     fun restartsTrend(prevDay: LocalDate, day: LocalDate, gaps: List<ClosedRange<LocalDate>>): Boolean =
         ChronoUnit.DAYS.between(prevDay, day) >= MIN_GAP_DAYS &&
             gaps.any { !it.endInclusive.isBefore(prevDay) && it.endInclusive.isBefore(day) }
+
+    /**
+     * The weigh-in days in [weighDays] that start a new trend ([restartsTrend]), in order. Gaps are
+     * found from the first weigh-in or logged day through the last weigh-in.
+     */
+    fun trendRestartDays(weighDays: Collection<LocalDate>, intakeDays: Set<LocalDate>): List<LocalDate> {
+        val days = weighDays.sorted()
+        if (days.isEmpty()) return emptyList()
+        val from = listOfNotNull(days.first(), intakeDays.minOrNull()).min()
+        val gaps = intakeGaps(intakeDays, from, days.last())
+        return days.zipWithNext().filter { (prev, day) -> restartsTrend(prev, day, gaps) }.map { it.second }
+    }
 }

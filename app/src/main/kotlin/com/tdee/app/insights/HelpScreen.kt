@@ -44,11 +44,12 @@ fun HelpScreen(onBack: () -> Unit) {
         HelpSection(
             title = "Weight Trend",
             body = "Your daily weigh-ins bounce around due to water retention, sodium, and glycogen — " +
-                "not real fat change. The small dots are your raw readings; the smooth line is a 14-day " +
-                "exponential moving average (EMA) that filters out that noise so you can see what your " +
-                "weight is actually doing over time.\n\n" +
-                "The EMA weights recent days more heavily than older ones (alpha = 2/15), so it tracks " +
-                "your true trend without being thrown off by a salty dinner or a hard workout.",
+                "not real fat change. The small dots are your raw readings; the smooth line is your " +
+                "estimated body mass with that noise filtered out.\n\n" +
+                "The line comes from a Kalman filter. Each day it predicts your weight from the calories " +
+                "you logged and your TDEE, then corrects the prediction with your weigh-in. It knows that " +
+                "one weigh-in is noisy and that water swings fade over about two weeks, so a salty dinner " +
+                "or a hard workout barely moves it.",
         )
 
         HelpSection(
@@ -69,9 +70,11 @@ fun HelpScreen(onBack: () -> Unit) {
                 "from your own data.\n\n" +
                 "When a bar falls below the TDEE line, the gap is shaded green to show your deficit " +
                 "for that day. Bars above the line are a surplus.\n\n" +
-                "TDEE is calculated as: average intake minus trend change times 3,500 kcal per pound, " +
-                "divided by the window. For the first ~2 weeks it uses a formula-based estimate while " +
-                "it calibrates to your real metabolism.",
+                "The same filter estimates TDEE. If your weight falls faster than your logged calories " +
+                "predict, your TDEE is higher than it thought, and the reverse. It starts from a " +
+                "formula estimate and shows \"Calibrating\" until it has about 3 weeks of data. A day " +
+                "you forget to log counts as unknown, not as zero, and weight that changes during a " +
+                "break in logging does not change your TDEE.",
         )
 
         HelpSection(
