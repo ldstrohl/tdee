@@ -193,7 +193,7 @@ class KalmanTdeeEngineTest {
         }
         // The break itself shows as uncertainty.
         assertTrue(plain.estimateAt(at(d0.plusDays(159))).uncertaintyKcal > plain.estimateAt(at(d0.plusDays(119))).uncertaintyKcal)
-        // Break markers match the windowed engine: the trend restarts at the first weigh-in after it.
+        // The trend restarts at the first weigh-in after it.
         assertEquals(listOf(d0.plusDays(160)), plain.trendRestartDays)
         assertEquals(d0.plusDays(160), plain.trendSegmentStart(at(d0.plusDays(170))))
         assertEquals(d0, plain.trendSegmentStart(at(d0.plusDays(150))))

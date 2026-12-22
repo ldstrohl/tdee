@@ -130,7 +130,7 @@ internal class ChartSeriesBuilder(
         )
 
         // Current pace: slope of the trend over a short recent lookback so it reflects the
-        // latest trend, not the 180-day empirical TDEE averaging window.
+        // latest trend, not the whole history.
         // Slopes are measured only within the unbroken trend: a lookback that crossed a tracking
         // gap would read the whole gap's weight change as a few days of pace.
         val today = logDay(now, zone, profile.dayStartHour)

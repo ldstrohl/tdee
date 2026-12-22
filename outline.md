@@ -263,9 +263,8 @@ it can be dropped and rebuilt at any time (estimates are revisable; see Module 4
   fat_g     = (calorie_target * fat_pct) / 9            # default 25%
   carb_g    = (calorie_target - protein_g*4 - fat_g*9) / 4
   ```
-* **Configurable windows.** Smoothing N (`smoothing_window_days`) and TDEE window W
-  (`tdee_window_days`) come from `UserProfile` (defaults 14), not constants — they feed both the
-  live engine and the scenario explorer (4b).
+* **No windows.** The Kalman filter engine replaced the smoothing and TDEE windows. The
+  `smoothing_window_days` and `tdee_window_days` columns remain in the database but are unused.
 * **Engine output & uncertainty (estimation seam).** The engine returns a `TdeeEstimate`, never a
   bare number:
   ```

@@ -1344,8 +1344,8 @@ class TdeeRepository(
      *
      * [WeightProjection.goalPace] projects arrival using the profile's [UserProfile.goalRateKgPerWeek].
      * [WeightProjection.currentPace] projects arrival using the recent trend slope over a short
-     *   lookback (NOT the 180-day empirical TDEE window, which would smear "current" into a
-     *   6-month average):  rate = (trend_today − trend_(today − lookback)) / lookback kg/day.
+     *   lookback:
+     *   rate = (trend_today − trend_(today − lookback)) / lookback kg/day.
      *
      * A flat or adverse current pace produces [Projection.Unreachable] for [currentPace].
      */
