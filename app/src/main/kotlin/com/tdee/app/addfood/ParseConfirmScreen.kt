@@ -100,17 +100,9 @@ fun ParseConfirmScreen(
     var showDatePicker by remember { mutableStateOf(false) }
     var showSaveAsMealDialog by remember { mutableStateOf(false) }
     var mealName by remember { mutableStateOf("") }
-    var mealNameInput by remember { mutableStateOf(state.text) }
-    var mealNameInputEdited by remember { mutableStateOf(false) }
-    LaunchedEffect(state.text) {
-        if (!mealNameInputEdited && mealNameInput.isBlank() && state.text.isNotBlank()) {
-            mealNameInput = state.text
-        }
-    }
-    LaunchedEffect(state.mealName) {
-        val llmName = state.mealName
-        if (!mealNameInputEdited && !llmName.isNullOrBlank()) mealNameInput = llmName
-    }
+    // Null until the user edits the meal-name field; until then it follows the suggestion.
+    var editedMealName by remember { mutableStateOf<String?>(null) }
+    val mealNameInput = editedMealName ?: state.suggestedMealName
 
     val datePickerState = rememberDatePickerState(
         initialSelectedDateMillis = selectedDate
@@ -323,7 +315,7 @@ fun ParseConfirmScreen(
         if (!state.appendMode) {
             OutlinedTextField(
                 value = mealNameInput,
-                onValueChange = { mealNameInput = it; mealNameInputEdited = true },
+                onValueChange = { editedMealName = it },
                 label = { Text("Meal name") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,

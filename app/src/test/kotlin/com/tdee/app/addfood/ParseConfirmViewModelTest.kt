@@ -659,6 +659,22 @@ class ParseConfirmViewModelTest {
     }
 
     @Test
+    fun `suggestedMealName follows the whole typed text until the parser names the meal`() = runTest {
+        val named = object : FoodParser {
+            override suspend fun parse(text: String, imageJpeg: ByteArray?): ParseResult =
+                ParseResult.Success(emptyList(), mealName = "Eggs & oatmeal")
+        }
+        val namedVm = ParseConfirmViewModel(named, repo)
+
+        // One keystroke at a time, as from a keyboard: the name must not stick at the first one.
+        listOf("2", "2 e", "2 eggs and oatmeal").forEach(namedVm::setText)
+        assertEquals("2 eggs and oatmeal", namedVm.state.value.suggestedMealName)
+
+        namedVm.parse()
+        assertEquals("Eggs & oatmeal", namedVm.state.value.suggestedMealName)
+    }
+
+    @Test
     fun `parse with no mealName leaves state mealName null`() = runTest {
         vm.setText("2 eggs and oatmeal")
         vm.parse()

@@ -98,7 +98,7 @@ same as the emulator. (An older Android 12 phone used the legacy standalone HC a
 `connect-client 1.1.0` can't drive.)
 
 ## Status
-Done, committed, tested (641 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
+Done, committed, tested (642 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
 layer → `TdeeRepository` → multi-user seam → app DI/plumbing → onboarding → dashboard → routing →
 navigation-compose → manual food + weight logging (`FoodParser` seam) → reactive consumed-vs-target
 dashboard → **light/dark/system theming** (`SettingsScreen`, `ThemeStore`, theme-aware `ChartColors`)
