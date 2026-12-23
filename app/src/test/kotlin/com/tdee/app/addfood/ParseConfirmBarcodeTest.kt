@@ -1,10 +1,11 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 import androidx.room.Room
 import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
-import com.tdee.app.data.Macro
+import com.tdee.domain.Macro
 import com.tdee.app.data.OpenFoodFactsClient
 import com.tdee.app.data.ProductLookupService
 import com.tdee.app.data.TdeeRepository
@@ -77,16 +78,13 @@ class ParseConfirmBarcodeTest {
     private val gapFillParser = RecordingParser(
         ParseResult.Success(
             listOf(
-                ParsedFoodItem(
+                FoodItem(
                     name = "LLM guess",
-                    displayQuantity = 100.0,
-                    unit = "g",
                     grams = 100.0,
                     kcal = 999.0,
                     proteinG = 999.0,
                     fatG = 12.5,
                     carbG = 999.0,
-                    needsConfirmation = true,
                 ),
             ),
         ),

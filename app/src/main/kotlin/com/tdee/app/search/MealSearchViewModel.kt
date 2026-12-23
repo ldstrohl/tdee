@@ -1,11 +1,7 @@
 package com.tdee.app.search
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.FoodItem
 import com.tdee.app.data.MealSearchResult
 import com.tdee.app.data.TdeeRepository
@@ -65,16 +61,6 @@ class MealSearchViewModel(
         viewModelScope.launch {
             repo.addFoodItems(listOf(item.scaledBy(factor)), logDate)
             justLogged.value = item.name
-        }
-    }
-
-    companion object {
-        /** Factory that logs search results onto [initialDate] instead of today. */
-        fun factory(initialDate: LocalDate): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                MealSearchViewModel(app.container.repository, logDate = initialDate)
-            }
         }
     }
 }

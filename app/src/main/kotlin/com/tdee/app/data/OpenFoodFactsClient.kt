@@ -3,20 +3,17 @@ package com.tdee.app.data
 import com.tdee.app.addfood.HttpOutcome
 import com.tdee.app.addfood.ParseErrorKind
 import com.tdee.app.addfood.ParseResult
-import com.tdee.app.addfood.ParsedFoodItem
 import com.tdee.app.addfood.executeWithRetry
+import com.tdee.domain.Macro
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 
-/** A macro that was missing from an Open Food Facts product and so was left at 0.0. */
-enum class Macro { PROTEIN, FAT, CARB }
-
 /** Outcome of [OpenFoodFactsClient.lookup]. */
 sealed interface ProductLookup {
     /** [item] was built from OFF data; [gaps] lists any macro OFF didn't report (left at 0.0). */
-    data class Found(val item: ParsedFoodItem, val gaps: Set<Macro>) : ProductLookup
+    data class Found(val item: FoodItem, val gaps: Set<Macro>) : ProductLookup
 
     /** The barcode isn't in the OFF database, or the product has no usable calorie data. */
     data object NotFound : ProductLookup
@@ -27,11 +24,11 @@ sealed interface ProductLookup {
 
 /**
  * Looks up a scanned barcode against the [Open Food Facts](https://openfoodfacts.org) product
- * database and maps the result to a [ParsedFoodItem], so a packaged product can be logged with
+ * database and maps the result to a [FoodItem], so a packaged product can be logged with
  * real per-serving numbers instead of an LLM estimate.
  *
- * OFF data is crowd-sourced, so a [ProductLookup.Found] item always carries
- * `needsConfirmation = true` and the caller should still show it on a confirmation screen.
+ * OFF data is crowd-sourced, so the caller should still show a [ProductLookup.Found] item on a
+ * confirmation screen.
  */
 class OpenFoodFactsClient(
     private val client: OkHttpClient,
@@ -100,46 +97,28 @@ private fun mapProduct(product: JSONObject, barcode: String): ProductLookup {
     val fat = nutriments.doubleOrNull("fat$suffix").orGap(Macro.FAT, gaps)
     val carb = nutriments.doubleOrNull("carbohydrates$suffix").orGap(Macro.CARB, gaps)
 
-    val grams: Double?
-    val displayQuantity: Double
-    val unit: String
-    if (usesServing) {
-        val servingUnit = product.optString("serving_quantity_unit", "g").trim().lowercase()
-        grams = when (servingUnit) {
+    val grams = if (!usesServing) 100.0 else {
+        when (product.optString("serving_quantity_unit", "g").trim().lowercase()) {
             "g", "" -> servingQuantity
-            "mg" -> servingQuantity / 1000.0
-            else -> null // e.g. "ml" — a volume, not a mass
+            "mg" -> servingQuantity!! / 1000.0
+            else -> null // e.g. "ml": a volume, not a mass
         }
-        displayQuantity = 1.0
-        unit = "serving"
-    } else {
-        grams = 100.0
-        displayQuantity = 100.0
-        unit = "g"
     }
 
-    val item = ParsedFoodItem(
+    val item = FoodItem(
         name = resolveName(product, barcode),
-        displayQuantity = displayQuantity,
-        unit = unit,
-        grams = grams,
         kcal = kcal,
         proteinG = protein,
         fatG = fat,
         carbG = carb,
-        needsConfirmation = true,
+        grams = grams,
     )
     return ProductLookup.Found(item, gaps)
 }
 
 /** Value if present, else records [macro] as a gap and returns 0.0. */
-private fun Double?.orGap(macro: Macro, gaps: MutableSet<Macro>): Double {
-    if (this == null) {
-        gaps.add(macro)
-        return 0.0
-    }
-    return this
-}
+private fun Double?.orGap(macro: Macro, gaps: MutableSet<Macro>): Double =
+    this ?: 0.0.also { gaps.add(macro) }
 
 /** True when [kcalFor] can derive a calorie value for [suffix] (direct kcal, or kJ to convert). */
 private fun hasEnergy(nutriments: JSONObject, suffix: String): Boolean =

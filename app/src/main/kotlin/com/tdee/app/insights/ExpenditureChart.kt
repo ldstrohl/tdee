@@ -1,22 +1,13 @@
 package com.tdee.app.insights
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,17 +16,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.tdee.app.data.DayExpenditurePoint
 import com.tdee.app.ui.theme.ChartColors
 import com.tdee.app.ui.theme.LocalChartColors
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 // ---------------------------------------------------------------------------
 // Expenditure chart section
@@ -49,49 +35,11 @@ internal fun ExpenditureChartSection(
     onMaximize: () -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Expenditure", style = MaterialTheme.typography.titleMedium)
-            if (points.size >= 2) {
-                TextButton(onClick = onMaximize) { Text("Expand ⤢") }
-            }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            ChartRange.values().forEach { range ->
-                Pill(
-                    label = range.label,
-                    active = range == selectedRange,
-                    onClick = { onRangeSelected(range) },
-                )
-            }
-        }
+        ChartHeader("Expenditure", canExpand = points.size >= 2, onExpand = onMaximize)
+        RangePills(selectedRange, onRangeSelected)
 
         when {
-            points.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Log food to see expenditure",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
+            points.isEmpty() -> ChartPlaceholder("Log food to see expenditure")
             else -> {
                 val chartColors = LocalChartColors.current
                 val textMeasurer = rememberTextMeasurer()
@@ -132,18 +80,6 @@ internal fun DrawScope.drawExpenditureChart(
     textMeasurer: TextMeasurer,
     xDomain: Pair<LocalDate, LocalDate>? = null,
 ) {
-    val w = size.width
-    val h = size.height
-
-    // Same margins as trend chart (fractions of 880×340 reference)
-    val ml = w * (58f / 880f)
-    val mr = w * (18f / 880f)
-    val mt = h * (22f / 340f)
-    val mb = h * (40f / 340f)
-    val pw = w - ml - mr
-    val ph = h - mt - mb
-    val scale = w / 880f
-
     // X domain. An explicit [xDomain] (pinch/pan in the full-screen view) narrows the window;
     // only the points inside it are drawn, and bar width / y-scale key off that visible subset.
     val tMin = xDomain?.first ?: points.first().date
@@ -151,64 +87,33 @@ internal fun DrawScope.drawExpenditureChart(
     val drawPoints = if (xDomain == null) points
         else points.filter { !it.date.isBefore(tMin) && !it.date.isAfter(tMax) }
     val n = drawPoints.size.coerceAtLeast(1)
-    val totalDays = ChronoUnit.DAYS.between(tMin, tMax).toFloat().coerceAtLeast(1f)
-
-    fun xOf(date: LocalDate): Float {
-        val offset = ChronoUnit.DAYS.between(tMin, date).toFloat()
-        return ml + pw * (offset / totalDays)
-    }
-
     // Y domain — include all intakeKcal (non-null) and all tdeeKcal values, ±150 padding
     val intakeValues = drawPoints.mapNotNull { it.intakeKcal }
     val tdeeValues = drawPoints.map { it.tdeeKcal }
     val allVals = intakeValues + tdeeValues
     val vMin = ((allVals.minOrNull() ?: 1500.0) - 150.0)
     val vMax = ((allVals.maxOrNull() ?: 3000.0) + 150.0)
-    val vRange = (vMax - vMin).toFloat().coerceAtLeast(1f)
-
-    fun yOf(v: Double): Float = mt + ph * (1f - ((v - vMin) / vRange).toFloat())
-
-    val base = mt + ph  // y coordinate of the bottom of the chart area
+    val frame = ChartFrame(size, tMin, tMax, vMin, vMax)
+    frame.drawAxes(this, colors, textMeasurer)
 
     // Bar half-width: scaled to match design (0.7 × plot-width / n, min 1.5)
-    val bw = (pw / n.toFloat() * 0.7f).coerceAtLeast(1.5f * scale)
-
-    // ---- 6 Gridlines + y-axis labels ----
-    val axisStyle = TextStyle(fontSize = 11.sp, color = colors.axisLabel)
-    for (k in 0..5) {
-        val v = vMin + (vMax - vMin) * k / 5.0
-        val y = yOf(v)
-        drawLine(color = colors.gridLine, start = Offset(ml, y), end = Offset(w - mr, y), strokeWidth = 1f)
-        val label = "%.0f".format(v)
-        val m = textMeasurer.measure(label, axisStyle)
-        drawText(m, topLeft = Offset(ml - m.size.width - 6f, y - m.size.height / 2f))
-    }
-
-    // ---- 6 Date ticks ----
-    for (k in 0..5) {
-        val dayOffset = totalDays * k / 5f
-        val tickDate = tMin.plusDays(dayOffset.toLong())
-        val x = ml + pw * (k / 5f)
-        val label = tickDate.format(DATE_FMT)
-        val m = textMeasurer.measure(label, axisStyle)
-        drawText(m, topLeft = Offset(x - m.size.width / 2f, h - mb + 6f))
-    }
+    val bw = (frame.width / n.toFloat() * 0.7f).coerceAtLeast(1.5f * frame.scale)
 
     // Clip bars + line to the plot rect so a panned window never bleeds into the gutter.
-    clipRect(left = ml, top = mt, right = w - mr, bottom = mt + ph) {
+    clipRect(left = frame.left, top = frame.top, right = frame.right, bottom = frame.bottom) {
         // ---- Intake bars + deficit shading ----
         for (point in drawPoints) {
-            val x = xOf(point.date)
+            val x = frame.xOf(point.date)
             val intakeKcal = point.intakeKcal ?: continue  // skip unlogged days
 
-            val yIntake = yOf(intakeKcal)
-            val yTdee = yOf(point.tdeeKcal)
+            val yIntake = frame.yOf(intakeKcal)
+            val yTdee = frame.yOf(point.tdeeKcal)
 
             // Intake bar (from bottom up to intake level)
             drawRect(
                 color = colors.intakeBar,
                 topLeft = Offset(x - bw / 2f, yIntake),
-                size = Size(bw, base - yIntake),
+                size = Size(bw, frame.bottom - yIntake),
                 alpha = 0.85f,
             )
 
@@ -227,11 +132,11 @@ internal fun DrawScope.drawExpenditureChart(
         if (drawPoints.size >= 2) {
             val path = Path()
             drawPoints.forEachIndexed { i, p ->
-                val x = xOf(p.date)
-                val y = yOf(p.tdeeKcal)
+                val x = frame.xOf(p.date)
+                val y = frame.yOf(p.tdeeKcal)
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            drawPath(path, color = colors.tdeeLine, style = Stroke(width = 3f * scale))
+            drawPath(path, color = colors.tdeeLine, style = Stroke(width = 3f * frame.scale))
         }
     }
 }

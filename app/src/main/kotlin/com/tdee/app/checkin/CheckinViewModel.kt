@@ -1,13 +1,11 @@
 package com.tdee.app.checkin
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.CheckinProposal
 import com.tdee.app.data.TdeeRepository
+import com.tdee.app.ui.SaveOnce
+import com.tdee.app.ui.toAmountOrNull
 import com.tdee.domain.Macro
 import com.tdee.domain.MacroBalancer
 import com.tdee.domain.MacroGrams
@@ -36,13 +34,10 @@ data class CheckinFormState(
     /** Macros the user pinned: kept fixed while the others rebalance to refill kcal. */
     val locked: Set<Macro> = emptySet(),
 ) {
-    private fun String.parsed(): Double? =
-        toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-
-    val calorieValue: Double? get() = calorieKcal.parsed()
-    val proteinValue: Double? get() = proteinG.parsed()
-    val fatValue: Double? get() = fatG.parsed()
-    val carbValue: Double? get() = carbG.parsed()
+    val calorieValue: Double? get() = calorieKcal.toAmountOrNull()
+    val proteinValue: Double? get() = proteinG.toAmountOrNull()
+    val fatValue: Double? get() = fatG.toAmountOrNull()
+    val carbValue: Double? get() = carbG.toAmountOrNull()
 
     /** Macro grams when all three parse, else null. */
     fun macros(): MacroGrams? {
@@ -55,20 +50,13 @@ data class CheckinFormState(
     /** Energy implied by the current macros at 4/9/4, or null when any macro is invalid. */
     val macrosKcal: Double? get() = macros()?.totalKcal()
 
-    /** True only when every field is a valid non-negative number. */
-    val canSave: Boolean
-        get() = calorieValue != null && proteinValue != null &&
-            fatValue != null && carbValue != null
+    val canSave: Boolean get() = toTargets() != null
 
     /** The edited targets, or null when any field is invalid. */
     fun toTargets(): Targets? {
-        if (!canSave) return null
-        return Targets(
-            calorieTargetKcal = calorieValue!!,
-            proteinG = proteinValue!!,
-            fatG = fatValue!!,
-            carbG = carbValue!!,
-        )
+        val kcal = calorieValue ?: return null
+        val macros = macros() ?: return null
+        return Targets(calorieTargetKcal = kcal, proteinG = macros.proteinG, fatG = macros.fatG, carbG = macros.carbG)
     }
 }
 
@@ -103,9 +91,8 @@ class CheckinViewModel(private val repo: TdeeRepository) : ViewModel() {
     private val _form = MutableStateFlow(CheckinFormState())
     val form: StateFlow<CheckinFormState> = _form.asStateFlow()
 
-    /** Flips to true after a successful commit. Observe to navigate away. */
-    private val _saved = MutableStateFlow(false)
-    val saved: StateFlow<Boolean> = _saved.asStateFlow()
+    private val saver = SaveOnce(viewModelScope)
+    val saved: StateFlow<Boolean> = saver.saved
 
     init {
         viewModelScope.launch {
@@ -187,22 +174,9 @@ class CheckinViewModel(private val repo: TdeeRepository) : ViewModel() {
     fun accept() {
         val p = _proposal.value ?: return
         val targets = _form.value.toTargets() ?: return
-        viewModelScope.launch {
+        saver.run {
             repo.commitTargets(targets, tdeeAtCheckinKcal = p.tdeeKcal)
-            _saved.value = true
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Factory
-    // -----------------------------------------------------------------------
-
-    companion object {
-        val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                CheckinViewModel(app.container.repository)
-            }
+            true
         }
     }
 }

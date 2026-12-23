@@ -1,10 +1,6 @@
 package com.tdee.app.settings
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.LlmProvider
 import com.tdee.app.data.LlmSettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,15 +71,5 @@ class LlmSettingsViewModel(
         val p = _state.value.provider
         store.setKey(p, "")
         _state.value = snapshot(p, message = "API key removed.")
-    }
-
-    companion object {
-        val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app =
-                    this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                LlmSettingsViewModel(app.container.llmSettingsStore)
-            }
-        }
     }
 }

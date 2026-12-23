@@ -1,5 +1,6 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 import androidx.room.Room
 import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
@@ -146,16 +147,13 @@ class ParseConfirmLabelTest {
     // Fixtures
     // -----------------------------------------------------------------------
 
-    private val labelItem = ParsedFoodItem(
+    private val labelItem = FoodItem(
         name = "Protein Bar",
-        displayQuantity = 1.0,
-        unit = "bar",
         grams = 60.0,
         kcal = 210.0,
         proteinG = 20.0,
         fatG = 7.0,
         carbG = 18.0,
-        needsConfirmation = true,
     )
 
     private suspend fun awaitParse() {

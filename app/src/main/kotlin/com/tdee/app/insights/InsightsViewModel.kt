@@ -1,22 +1,21 @@
 package com.tdee.app.insights
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.ChartWindow
 import com.tdee.app.data.DayExpenditurePoint
 import com.tdee.app.data.DayWeightPoint
 import com.tdee.app.data.MacroSummary
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.WeightProjection
+import com.tdee.app.data.catching
 import com.tdee.domain.KG_TO_LB
 import com.tdee.domain.Projection
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -64,17 +63,11 @@ enum class ChartRange(val label: String, val days: Int?) {
     ALL("All", null),
 }
 
-// ---------------------------------------------------------------------------
-// Macro window selection (Today/1mo/3mo/6mo/1yr/all)
-// ---------------------------------------------------------------------------
-
-enum class MacroWindow(val label: String, val chartWindow: ChartWindow) {
-    TODAY("Today", ChartWindow.TODAY),
-    M1("1 mo", ChartWindow.M1),
-    M3("3 mo", ChartWindow.M3),
-    M6("6 mo", ChartWindow.M6),
-    Y1("1 yr", ChartWindow.Y1),
-    ALL("All", ChartWindow.ALL),
+/** The points inside [range], counted back from the last one. */
+internal fun <T> List<T>.within(range: ChartRange, date: (T) -> LocalDate): List<T> {
+    val days = range.days ?: return this
+    val cutoff = date(lastOrNull() ?: return this).minusDays(days.toLong())
+    return filter { !date(it).isBefore(cutoff) }
 }
 
 // ---------------------------------------------------------------------------
@@ -83,19 +76,20 @@ enum class MacroWindow(val label: String, val chartWindow: ChartWindow) {
 
 data class InsightsUiState(
     val allPoints: List<WeightPointLb> = emptyList(),
-    val visiblePoints: List<WeightPointLb> = emptyList(),
     val selectedRange: ChartRange = ChartRange.M3,
     val predictionOn: Boolean = false,
     val projection: ProjectionUi = ProjectionUi.NoGoal,
     val isLoading: Boolean = true,
     // Expenditure — independent of trend range/prediction
     val allExpenditurePoints: List<DayExpenditurePoint> = emptyList(),
-    val visibleExpenditurePoints: List<DayExpenditurePoint> = emptyList(),
     val expenditureRange: ChartRange = ChartRange.M3,
     // Macro donut — independent of trend and expenditure
     val macroSummary: MacroSummary? = null,
-    val macroWindow: MacroWindow = MacroWindow.TODAY,
-)
+    val macroWindow: ChartWindow = ChartWindow.TODAY,
+) {
+    val visiblePoints = allPoints.within(selectedRange) { it.date }
+    val visibleExpenditurePoints = allExpenditurePoints.within(expenditureRange) { it.date }
+}
 
 // ---------------------------------------------------------------------------
 // ViewModel
@@ -106,42 +100,34 @@ class InsightsViewModel(private val repo: TdeeRepository) : ViewModel() {
     private val _state = MutableStateFlow(InsightsUiState())
     val state: StateFlow<InsightsUiState> = _state.asStateFlow()
 
+    private var loadJob: Job? = null
+    private var macroJob: Job? = null
+
     init {
         load()
     }
 
-    fun setRange(range: ChartRange) {
-        val current = _state.value
-        _state.value = current.copy(
-            selectedRange = range,
-            visiblePoints = slice(current.allPoints, range),
-        )
-    }
+    fun setRange(range: ChartRange) = _state.update { it.copy(selectedRange = range) }
 
     /** Toggle prediction without touching the selected range. */
-    fun setPrediction(on: Boolean) {
-        _state.value = _state.value.copy(predictionOn = on)
-    }
+    fun setPrediction(on: Boolean) = _state.update { it.copy(predictionOn = on) }
 
     /** Change the expenditure chart range independently of the trend range. */
-    fun setExpenditureRange(range: ChartRange) {
-        val current = _state.value
-        _state.value = current.copy(
-            expenditureRange = range,
-            visibleExpenditurePoints = sliceExpenditure(current.allExpenditurePoints, range),
-        )
-    }
+    fun setExpenditureRange(range: ChartRange) = _state.update { it.copy(expenditureRange = range) }
 
     /** Change the macro window independently of the trend and expenditure ranges. */
-    fun setMacroWindow(window: MacroWindow) {
-        _state.value = _state.value.copy(macroWindow = window)
-        viewModelScope.launch {
-            try {
-                val summary = repo.macroSummary(window.chartWindow)
-                _state.value = _state.value.copy(macroSummary = summary)
-            } catch (_: Exception) {
-                // Keep previous summary on error.
-            }
+    fun setMacroWindow(window: ChartWindow) {
+        _state.update { it.copy(macroWindow = window) }
+        loadMacros()
+    }
+
+    /** Restarts the macro summary, so a slow answer for the previous window cannot replace it. */
+    private fun loadMacros() {
+        macroJob?.cancel()
+        macroJob = viewModelScope.launch {
+            // Keeps the previous summary on error.
+            catching { repo.macroSummary(_state.value.macroWindow) }
+                .onSuccess { summary -> _state.update { it.copy(macroSummary = summary) } }
         }
     }
 
@@ -152,83 +138,28 @@ class InsightsViewModel(private val repo: TdeeRepository) : ViewModel() {
      */
     fun seedAndReload() {
         viewModelScope.launch {
-            try {
-                repo.seedSampleData()
-            } catch (_: Exception) {
-                // Best-effort seed; reload regardless.
-            }
+            catching { repo.seedSampleData() }
             load()
         }
     }
 
     /** Re-fetches data from the repository (e.g. after seeding). */
-    fun reload() {
-        load()
-    }
-
-    // -----------------------------------------------------------------------
-    // Internal
-    // -----------------------------------------------------------------------
+    fun reload() = load()
 
     private fun load() {
-        _state.value = _state.value.copy(isLoading = true)
-        viewModelScope.launch {
-            try {
-                val rawSeries = repo.weightSeries()
-                val allPoints = rawSeries.map { it.toLb() }
+        loadMacros()
+        loadJob?.cancel()
+        _state.update { it.copy(isLoading = true) }
+        loadJob = viewModelScope.launch {
+            catching {
+                val points = repo.weightSeries().map { it.toLb() }
                 val projection = buildProjectionUi(repo.weightProjection())
-                val allExpenditure = repo.expenditureSeries()
-                val macroWindow = _state.value.macroWindow
-                val macroSummary = repo.macroSummary(macroWindow.chartWindow)
-                val range = _state.value.selectedRange
-                val expRange = _state.value.expenditureRange
-                _state.value = InsightsUiState(
-                    allPoints = allPoints,
-                    visiblePoints = slice(allPoints, range),
-                    selectedRange = range,
-                    predictionOn = _state.value.predictionOn,
-                    projection = projection,
-                    isLoading = false,
-                    allExpenditurePoints = allExpenditure,
-                    visibleExpenditurePoints = sliceExpenditure(allExpenditure, expRange),
-                    expenditureRange = expRange,
-                    macroSummary = macroSummary,
-                    macroWindow = macroWindow,
-                )
-            } catch (_: Exception) {
-                _state.value = _state.value.copy(isLoading = false)
+                val expenditure = repo.expenditureSeries()
+                _state.update {
+                    it.copy(allPoints = points, projection = projection, allExpenditurePoints = expenditure)
+                }
             }
-        }
-    }
-
-    private fun slice(all: List<WeightPointLb>, range: ChartRange): List<WeightPointLb> {
-        if (all.isEmpty()) return all
-        val days = range.days ?: return all
-        val cutoff = all.last().date.minusDays(days.toLong())
-        return all.filter { !it.date.isBefore(cutoff) }
-    }
-
-    private fun sliceExpenditure(
-        all: List<DayExpenditurePoint>,
-        range: ChartRange,
-    ): List<DayExpenditurePoint> {
-        if (all.isEmpty()) return all
-        val days = range.days ?: return all
-        val cutoff = all.last().date.minusDays(days.toLong())
-        return all.filter { !it.date.isBefore(cutoff) }
-    }
-
-    // -----------------------------------------------------------------------
-    // Factory
-    // -----------------------------------------------------------------------
-
-    companion object {
-        val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]
-                    as TdeeApplication
-                InsightsViewModel(app.container.repository)
-            }
+            _state.update { it.copy(isLoading = false) }
         }
     }
 }

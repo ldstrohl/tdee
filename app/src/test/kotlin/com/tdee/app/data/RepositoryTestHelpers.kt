@@ -28,3 +28,6 @@ suspend fun TdeeRepository.addFood(
 ) = addFoodItems(listOf(FoodItem(name, kcal, proteinG, fatG, carbG, grams, factor)), loggedDate)
 
 suspend fun FoodEntryDao.insert(entry: FoodEntryEntity): Long = insertAll(listOf(entry)).single()
+
+internal suspend fun WeightEntryDao.insertIgnoreDuplicate(entry: WeightEntryEntity): Long =
+    insertIgnoreDuplicates(listOf(entry)).single()

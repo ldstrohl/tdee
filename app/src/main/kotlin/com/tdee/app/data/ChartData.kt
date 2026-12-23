@@ -54,7 +54,9 @@ data class DayExpenditurePoint(
  * TODAY = today's logged totals (not an average).
  * All other windows = per-day averages over complete logging days only within the window.
  */
-enum class ChartWindow { TODAY, M1, M3, M6, Y1, ALL }
+enum class ChartWindow(val label: String) {
+    TODAY("Today"), M1("1 mo"), M3("3 mo"), M6("6 mo"), Y1("1 yr"), ALL("All")
+}
 
 /**
  * Macro and calorie summary for a given [ChartWindow].

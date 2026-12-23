@@ -4,13 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -27,12 +25,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.tdee.app.dashboard.formatFactor
 import com.tdee.app.data.FoodItem
+import com.tdee.app.ui.Hint
 import com.tdee.app.ui.MealMultiplierDialog
+import com.tdee.app.ui.NameDialog
+import com.tdee.app.ui.NumberField
+import com.tdee.app.ui.ScreenHeader
+import com.tdee.app.ui.formatFactor
+import com.tdee.app.ui.macroLine
 
 @Composable
 fun EditSavedMealScreen(
@@ -42,30 +43,18 @@ fun EditSavedMealScreen(
     val meal by viewModel.meal.collectAsState()
     val items = meal?.items.orEmpty()
 
-    var renameText by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf(false) }
     var addingItem by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var scalingIndex by remember { mutableStateOf<Int?>(null) }
 
-    renameText?.let { text ->
-        AlertDialog(
-            onDismissRequest = { renameText = null },
-            title = { Text("Rename meal") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { renameText = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { viewModel.rename(text); renameText = null },
-                    enabled = text.isNotBlank(),
-                ) { Text("Rename") }
-            },
-            dismissButton = { TextButton(onClick = { renameText = null }) { Text("Cancel") } },
+    if (renaming) {
+        NameDialog(
+            title = "Rename meal",
+            initialName = meal?.name.orEmpty(),
+            confirmLabel = "Rename",
+            onConfirm = { viewModel.rename(it); renaming = false },
+            onDismiss = { renaming = false },
         )
     }
     if (addingItem) {
@@ -106,29 +95,16 @@ fun EditSavedMealScreen(
             .padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                meal?.name.orEmpty(),
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ScreenHeader(meal?.name.orEmpty(), onBack)
 
         Text(
-            macroSummary(items),
+            macroLine(items),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { renameText = meal?.name }) { Text("Rename") }
+            TextButton(onClick = { renaming = true }) { Text("Rename") }
             TextButton(onClick = { addingItem = true }) { Text("Add item") }
         }
 
@@ -146,12 +122,8 @@ fun EditSavedMealScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                macroSummary(listOf(item)) +
-                                    item.grams?.let { " · ${formatFactor(it)} g" }.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Hint(macroLine(listOf(item)) +
+                                item.grams?.let { " · ${formatFactor(it)} g" }.orEmpty())
                         }
                         TextButton(onClick = { scalingIndex = index }) { Text("Scale") }
                         TextButton(onClick = { editingIndex = index }) { Text("Edit") }
@@ -160,20 +132,9 @@ fun EditSavedMealScreen(
             }
         }
 
-        Text(
-            "Changes apply the next time you log this meal. Days already logged stay the same.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Hint("Changes apply the next time you log this meal. Days already logged stay the same.")
     }
 }
-
-private fun macroSummary(items: List<FoodItem>): String = "%,d kcal · P %d F %d C %d".format(
-    items.sumOf { it.kcal }.toInt(),
-    items.sumOf { it.proteinG }.toInt(),
-    items.sumOf { it.fatG }.toInt(),
-    items.sumOf { it.carbG }.toInt(),
-)
 
 @Composable
 private fun ItemDialog(
@@ -201,16 +162,16 @@ private fun ItemDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row {
-                    NumberField("Calories (kcal)", form.kcal) { form = form.copy(kcal = it) }
+                NumberField("Calories (kcal)", form.kcal, { form = form.copy(kcal = it) })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val field = Modifier.weight(1f)
+                    NumberField("Protein (g)", form.proteinG, { form = form.copy(proteinG = it) }, field)
+                    NumberField("Fat (g)", form.fatG, { form = form.copy(fatG = it) }, field)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Protein (g)", form.proteinG) { form = form.copy(proteinG = it) }
-                    NumberField("Fat (g)", form.fatG) { form = form.copy(fatG = it) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("Carbs (g)", form.carbG) { form = form.copy(carbG = it) }
-                    NumberField("Serving (g)", form.grams) { form = form.copy(grams = it) }
+                    val field = Modifier.weight(1f)
+                    NumberField("Carbs (g)", form.carbG, { form = form.copy(carbG = it) }, field)
+                    NumberField("Serving (g)", form.grams, { form = form.copy(grams = it) }, field)
                 }
                 if (onRemove != null) {
                     TextButton(onClick = onRemove) {
@@ -223,17 +184,5 @@ private fun ItemDialog(
             TextButton(onClick = { item?.let(onSave) }, enabled = item != null) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun RowScope.NumberField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label, maxLines = 1) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        modifier = Modifier.weight(1f),
     )
 }

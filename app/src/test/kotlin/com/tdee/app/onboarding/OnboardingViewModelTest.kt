@@ -1,5 +1,6 @@
 package com.tdee.app.onboarding
 
+import com.tdee.domain.lbToKg
 import androidx.room.Room
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
@@ -224,12 +225,12 @@ class OnboardingViewModelTest {
     @Test
     fun `ft in to cm conversion is correct`() {
         // 5 ft 11 in = 71 in = 180.34 cm
-        assertEquals(180.34, ftInToCm(5, 11), 0.01)
+        assertEquals(180.34, ProfileFormState(heightFt = "5", heightIn = "11").heightCm!!, 0.01)
     }
 
     @Test
     fun `lb per week to kg per week conversion is correct`() {
-        assertEquals(0.22679, lbPerWeekToKgPerWeek(0.5), 0.0001)
+        assertEquals(0.22679, lbToKg(0.5), 0.0001)
     }
 
     @Test
@@ -262,7 +263,7 @@ class OnboardingViewModelTest {
 
         val saved = db.userProfileDao().get(userId)
         assertNotNull(saved)
-        assertEquals(-lbPerWeekToKgPerWeek(1.0), saved!!.goalRateKgPerWeek, 0.0001)
+        assertEquals(-lbToKg(1.0), saved!!.goalRateKgPerWeek, 0.0001)
     }
 
     @Test
@@ -276,7 +277,7 @@ class OnboardingViewModelTest {
 
         val saved = db.userProfileDao().get(userId)
         assertNotNull(saved)
-        assertEquals(lbPerWeekToKgPerWeek(0.5), saved!!.goalRateKgPerWeek, 0.0001)
+        assertEquals(lbToKg(0.5), saved!!.goalRateKgPerWeek, 0.0001)
     }
 
     @Test

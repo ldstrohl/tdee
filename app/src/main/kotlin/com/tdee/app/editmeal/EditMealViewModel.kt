@@ -1,11 +1,7 @@
 package com.tdee.app.editmeal
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.FoodEntryEntity
 import com.tdee.app.data.TdeeRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,15 +43,6 @@ class EditMealViewModel(
         viewModelScope.launch {
             repo.repeatMeal(mealId, targetDate = date, factor = factor)
             _loggedToDate.value = date
-        }
-    }
-
-    companion object {
-        fun factory(mealId: String): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                EditMealViewModel(app.container.repository, mealId)
-            }
         }
     }
 }

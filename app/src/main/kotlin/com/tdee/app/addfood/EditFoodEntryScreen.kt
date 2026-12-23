@@ -9,18 +9,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,16 +23,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.tdee.app.dashboard.formatFactor
-import com.tdee.app.ui.MealMultiplierDialog
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
+import com.tdee.app.ui.Hint
+import com.tdee.app.ui.LogToDayDialogs
+import com.tdee.app.ui.NumberField
+import com.tdee.app.ui.formatDate
+import com.tdee.app.ui.formatFactor
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditFoodEntryScreen(
     viewModel: EditFoodEntryViewModel,
@@ -52,44 +43,12 @@ fun EditFoodEntryScreen(
         if (saved) onDone()
     }
 
-    val today = remember { LocalDate.now() }
-    var showLogDatePicker by remember { mutableStateOf(false) }
-    var logTargetDate by remember { mutableStateOf<LocalDate?>(null) }
+    var loggingToDay by remember { mutableStateOf(false) }
 
-    if (showLogDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    val date = Instant.ofEpochMilli(utcTimeMillis)
-                        .atZone(ZoneOffset.UTC).toLocalDate()
-                    return !date.isAfter(today)
-                }
-            },
-        )
-        DatePickerDialog(
-            onDismissRequest = { showLogDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        logTargetDate = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneOffset.UTC).toLocalDate()
-                        showLogDatePicker = false
-                    }
-                }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogDatePicker = false }) { Text("Cancel") }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-
-    logTargetDate?.let { date ->
-        MealMultiplierDialog(
-            onConfirm = { factor -> viewModel.logToDate(date, factor); logTargetDate = null },
-            onDismiss = { logTargetDate = null },
+    if (loggingToDay) {
+        LogToDayDialogs(
+            onLog = { date, factor -> viewModel.logToDate(date, factor); loggingToDay = false },
+            onDismiss = { loggingToDay = false },
             initialFactor = state.scaleFactor,
             title = "Scale this item",
             contextText = if (kotlin.math.abs(state.scaleFactor - 1.0) > 1e-9) {
@@ -117,64 +76,19 @@ fun EditFoodEntryScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        OutlinedTextField(
-            value = state.kcal,
-            onValueChange = viewModel::setKcal,
-            label = { Text("Calories (kcal)") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        NumberField("Calories (kcal)", state.kcal, viewModel::setKcal)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = state.proteinG,
-                onValueChange = viewModel::setProteinG,
-                label = { Text("Protein (g)") },
-                placeholder = { Text("0") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = state.fatG,
-                onValueChange = viewModel::setFatG,
-                label = { Text("Fat (g)") },
-                placeholder = { Text("0") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
+            val field = Modifier.weight(1f)
+            NumberField("Protein (g)", state.proteinG, viewModel::setProteinG, field, "0")
+            NumberField("Fat (g)", state.fatG, viewModel::setFatG, field, "0")
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = state.carbG,
-                onValueChange = viewModel::setCarbG,
-                label = { Text("Carbs (g)") },
-                placeholder = { Text("0") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = state.grams,
-                onValueChange = viewModel::setGrams,
-                label = { Text("Serving (g)") },
-                placeholder = { Text("—") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = state.scale,
-                onValueChange = viewModel::setScale,
-                label = { Text("Scale ×") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                isError = !state.scaleValid,
-                modifier = Modifier.weight(1f),
-            )
+            val field = Modifier.weight(1f)
+            NumberField("Carbs (g)", state.carbG, viewModel::setCarbG, field, "0")
+            NumberField("Serving (g)", state.grams, viewModel::setGrams, field, "—")
+            NumberField("Scale ×", state.scale, viewModel::setScale, field, isError = !state.scaleValid)
         }
 
         Button(
@@ -186,18 +100,14 @@ fun EditFoodEntryScreen(
         }
 
         TextButton(
-            onClick = { showLogDatePicker = true },
+            onClick = { loggingToDay = true },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Log to another day")
         }
 
         loggedToDate?.let { date ->
-            Text(
-                "Logged to " + date.format(DateTimeFormatter.ofPattern("MMM d, yyyy")),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Hint("Logged to " + formatDate(date))
         }
     }
 }

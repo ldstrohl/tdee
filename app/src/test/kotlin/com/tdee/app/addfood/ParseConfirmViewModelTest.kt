@@ -231,7 +231,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(1, "200")
         // Item 2: kcal blank → invalid → excluded from totals
 
-        assertEquals(300.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(300.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -244,7 +244,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(1, "200")
         // item 1 proteinG left blank → 0
 
-        assertEquals(20.0, vm.state.value.totalProteinG, 0.001)
+        assertEquals(20.0, vm.state.value.totals.proteinG, 0.001)
     }
 
     @Test
@@ -252,10 +252,10 @@ class ParseConfirmViewModelTest {
         vm.setText("apple")
         vm.parse()
         // kcal is blank → not valid
-        assertEquals(0.0, vm.state.value.totalKcal, 0.001)
-        assertEquals(0.0, vm.state.value.totalProteinG, 0.001)
-        assertEquals(0.0, vm.state.value.totalFatG, 0.001)
-        assertEquals(0.0, vm.state.value.totalCarbG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.kcal, 0.001)
+        assertEquals(0.0, vm.state.value.totals.proteinG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.fatG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.carbG, 0.001)
     }
 
     // -----------------------------------------------------------------------
@@ -271,14 +271,14 @@ class ParseConfirmViewModelTest {
 
         vm.setFactor(0, "1.5")
 
-        assertEquals(150.0, vm.state.value.totalKcal, 0.001)
-        assertEquals(15.0, vm.state.value.totalProteinG, 0.001)
+        assertEquals(150.0, vm.state.value.totals.kcal, 0.001)
+        assertEquals(15.0, vm.state.value.totals.proteinG, 0.001)
         // Base (unscaled) value is preserved so the factor is re-adjustable.
         assertEquals("100", vm.state.value.items[0].kcal)
 
         // Re-adjusting the factor recomputes from the same base value (not lossy).
         vm.setFactor(0, "0.5")
-        assertEquals(50.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(50.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -291,7 +291,7 @@ class ParseConfirmViewModelTest {
 
         // Non-finite input is rejected; factor falls back to 1.0 rather than propagating Infinity
         // (which would throw JSONException in Converters.fromSavedMealItems on save).
-        assertEquals(100.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(100.0, vm.state.value.totals.kcal, 0.001)
 
         vm.saveAll()
         vm.saved.filter { it }.first()
@@ -306,7 +306,7 @@ class ParseConfirmViewModelTest {
         vm.parse()
         vm.setKcal(0, "100")
 
-        assertEquals(100.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(100.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -547,44 +547,23 @@ class ParseConfirmViewModelTest {
     }
 
     // -----------------------------------------------------------------------
-    // saveAsMeal / saveMealAndAdd surface mealSaveError on blank name / no items
+    // saveMealAndAdd surfaces mealSaveError on blank name / no items
     // -----------------------------------------------------------------------
 
     @Test
-    fun `saveAsMeal with blank name sets mealSaveError and does not save`() = runTest {
+    fun `a double tap on save logs the items once`() = runTest {
         vm.setText("apple")
         vm.parse()
         vm.setKcal(0, "95")
 
-        vm.saveAsMeal("   ")
+        vm.saveMealAndAdd("Snack")
+        vm.saveMealAndAdd("Snack")
+        vm.saveAll()
+        vm.saved.filter { it }.first()
+        testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals("Enter a meal name before saving.", vm.state.value.mealSaveError)
-        assertTrue(repo.observeSavedMeals().first().isEmpty())
-    }
-
-    @Test
-    fun `saveAsMeal with no valid items sets mealSaveError and does not save`() = runTest {
-        vm.setText("apple")
-        vm.parse()
-        // kcal left blank -> no valid items.
-
-        vm.saveAsMeal("Snack")
-
-        assertEquals("Add at least one item before saving.", vm.state.value.mealSaveError)
-        assertTrue(repo.observeSavedMeals().first().isEmpty())
-    }
-
-    @Test
-    fun `saveAsMeal success clears a prior mealSaveError`() = runTest {
-        vm.setText("apple")
-        vm.parse()
-        vm.saveAsMeal("Snack") // fails: no valid items yet
-
-        vm.setKcal(0, "95")
-        vm.saveAsMeal("Snack")
-        vm.mealSaved.filter { it }.first()
-
-        assertNull(vm.state.value.mealSaveError)
+        assertEquals(1, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
+        assertEquals(1, repo.observeSavedMeals().first().size)
     }
 
     @Test

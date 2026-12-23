@@ -48,14 +48,13 @@ class LocalHeuristicFoodParserTest {
     }
 
     @Test
-    fun `each item has zero macros and needs confirmation`() = runTest {
+    fun `each item has zero macros`() = runTest {
         val item = items("oatmeal").single()
         assertEquals("oatmeal", item.name)
         assertEquals(0.0, item.kcal, 0.0)
         assertEquals(0.0, item.proteinG, 0.0)
         assertEquals(0.0, item.fatG, 0.0)
         assertEquals(0.0, item.carbG, 0.0)
-        assertTrue(item.needsConfirmation)
     }
 
     @Test

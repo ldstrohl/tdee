@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import androidx.health.connect.client.PermissionController
 import com.tdee.app.BuildConfig
 import com.tdee.app.TdeeApplication
+import com.tdee.app.data.catching
 import com.tdee.app.health.HEALTH_CONNECT_PERMISSIONS
 import com.tdee.app.health.HealthConnectSyncWorker
 import com.tdee.app.ui.theme.ThemePreference
@@ -65,7 +66,7 @@ fun SettingsRoute(
         if (granted.containsAll(HEALTH_CONNECT_PERMISSIONS)) {
             hcState = HealthConnectUiState.Working
             scope.launch {
-                val imported = runCatching { syncManager.sync(fullHistory = true) }.getOrNull()
+                val imported = catching { syncManager.sync(fullHistory = true) }.getOrNull()
                 HealthConnectSyncWorker.enqueue(context)
                 hcState = HealthConnectUiState.Connected(lastImported = imported)
             }
@@ -77,8 +78,8 @@ fun SettingsRoute(
     // Initial availability + permission probe when the screen appears.
     LaunchedEffect(Unit) {
         hcState = resolveInitialState(
-            available = runCatching { source.isAvailable() }.getOrDefault(false),
-            granted = runCatching { source.hasReadPermission() }.getOrDefault(false),
+            available = catching { source.isAvailable() }.getOrDefault(false),
+            granted = catching { source.hasReadPermission() }.getOrDefault(false),
         )
         if (hcState is HealthConnectUiState.Connected) {
             HealthConnectSyncWorker.enqueue(context)
@@ -95,15 +96,16 @@ fun SettingsRoute(
         healthConnectState = hcState,
         onExportData = {
             scope.launch {
-                val csv = runCatching { repository.exportCsv() }.getOrNull()
+                val csv = catching { repository.exportCsv() }.getOrNull()
                 // A header-only CSV (no data rows) means nothing to export.
                 val hasRows = csv != null && csv.trim().lines().size > 1
                 if (csv == null || !hasRows) {
                     Toast.makeText(context, "No data to export yet", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                val uri = runCatching {
+                val uri = catching {
                     val exportDir = File(context.cacheDir, "export").apply { mkdirs() }
+                    exportDir.listFiles()?.forEach { it.delete() } // older exports
                     val stamp = java.time.LocalDate.now(ZoneId.systemDefault())
                         .format(DateTimeFormatter.BASIC_ISO_DATE) // YYYYMMDD
                     val file = File(exportDir, "tdee-export-$stamp.csv")
@@ -133,7 +135,7 @@ fun SettingsRoute(
                     hcState = HealthConnectUiState.Working
                     scope.launch {
                         val imported =
-                            runCatching { syncManager.sync(fullHistory = false) }.getOrNull()
+                            catching { syncManager.sync(fullHistory = false) }.getOrNull()
                         hcState = HealthConnectUiState.Connected(lastImported = imported)
                     }
                 }
@@ -144,7 +146,7 @@ fun SettingsRoute(
                     hcState = HealthConnectUiState.Working
                     scope.launch {
                         val available =
-                            runCatching { source.isAvailable() }.getOrDefault(false)
+                            catching { source.isAvailable() }.getOrDefault(false)
                         if (available) {
                             permissionLauncher.launch(HEALTH_CONNECT_PERMISSIONS)
                             hcState = HealthConnectUiState.NeedsPermission
@@ -161,7 +163,7 @@ fun SettingsRoute(
             {
                 debugWriteStatus = "Writing sample weights…"
                 scope.launch {
-                    val result = runCatching { source.writeSampleWeights() }
+                    val result = catching { source.writeSampleWeights() }
                     debugWriteStatus = result.fold(
                         onSuccess = { n -> "wrote $n sample weights" },
                         onFailure = { e ->

@@ -1,5 +1,6 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.MAX_ATTEMPTS
 import com.tdee.app.data.LlmProvider
 import com.tdee.app.data.LlmSettings
 import kotlinx.coroutines.runBlocking
@@ -74,12 +75,9 @@ class LlmFoodParserTest {
         assertEquals(2, items.size)
         val eggs = items[0]
         assertEquals("Scrambled eggs", eggs.name)
-        assertEquals(2.0, eggs.displayQuantity, 0.001)
-        assertEquals("egg", eggs.unit)
         assertEquals(96.0, eggs.grams)
         assertEquals(143.0, eggs.kcal, 0.001)
         assertEquals(10.0, eggs.proteinG, 0.001)
-        assertTrue(eggs.needsConfirmation)
         assertEquals("Oatmeal", items[1].name)
         assertEquals(166.0, items[1].kcal, 0.001)
     }

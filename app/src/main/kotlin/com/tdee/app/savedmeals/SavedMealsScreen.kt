@@ -24,7 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.tdee.app.ui.Hint
 import com.tdee.app.ui.MealMultiplierDialog
+import com.tdee.app.ui.ScreenHeader
 
 @Composable
 fun SavedMealsScreen(
@@ -38,8 +40,7 @@ fun SavedMealsScreen(
     // Meal awaiting a scale-factor pick before logging.
     var loggingMealId by remember { mutableStateOf<Long?>(null) }
 
-    if (loggingMealId != null) {
-        val mealId = loggingMealId!!
+    loggingMealId?.let { mealId ->
         MealMultiplierDialog(
             onConfirm = { factor ->
                 viewModel.logToDate(mealId, factor)
@@ -58,14 +59,7 @@ fun SavedMealsScreen(
             .padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Saved meals", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ScreenHeader("Saved meals", onBack)
 
         if (meals.isEmpty()) {
             Text(
@@ -89,15 +83,11 @@ fun SavedMealsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(meal.name, style = MaterialTheme.typography.bodyMedium)
                                 val totalKcal = meal.items.sumOf { it.kcal }.toInt()
-                                Text(
-                                    "%,d kcal · %d item%s".format(
-                                        totalKcal,
-                                        meal.items.size,
-                                        if (meal.items.size == 1) "" else "s",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Hint("%,d kcal · %d item%s".format(
+                                    totalKcal,
+                                    meal.items.size,
+                                    if (meal.items.size == 1) "" else "s",
+                                ))
                                 if (lastLoggedId == meal.id) {
                                     Text(
                                         "Added.",

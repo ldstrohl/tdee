@@ -1,5 +1,6 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -181,7 +182,7 @@ class LabelImageParserTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `a label response parses into a ParsedFoodItem`() {
+    fun `a label response parses into a FoodItem`() {
         val envelope = """{"content":[{"type":"text","text":${quotedLabelItem()}}]}"""
         server.enqueue(MockResponse().setBody(envelope).setResponseCode(200))
 
@@ -193,13 +194,10 @@ class LabelImageParserTest {
         assertEquals(1, success.items.size)
         val item = success.items[0]
         assertEquals("Acme Granola Bar", item.name)
-        assertEquals(1.0, item.displayQuantity, 0.001)
-        assertEquals("serving", item.unit)
         assertEquals(42.0, item.grams)
         assertEquals(190.0, item.kcal, 0.001)
         assertEquals(3.0, item.proteinG, 0.001)
         assertEquals(7.0, item.fatG, 0.001)
         assertEquals(29.0, item.carbG, 0.001)
-        assertTrue(item.needsConfirmation)
     }
 }

@@ -14,6 +14,7 @@ import com.tdee.app.data.DriveException
 import com.tdee.app.data.DriveFile
 import com.tdee.app.data.NeedsAuthorizationException
 import com.tdee.app.data.RestoreResult
+import com.tdee.app.data.catching
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -110,7 +111,7 @@ class BackupViewModel(
 
     fun selectSnapshot(file: File) {
         viewModelScope.launch {
-            runCatching { doOpenConfirm(RestoreSource.Snapshot(file), readSnapshot(file)) }
+            catching { doOpenConfirm(RestoreSource.Snapshot(file), readSnapshot(file)) }
                 .onFailure(::handleFailure)
         }
     }
@@ -126,7 +127,7 @@ class BackupViewModel(
         _state.update { it.copy(confirm = null) }
         viewModelScope.launch {
             setStatus(BackupUiState.Working("Restoring…"))
-            runCatching { restore(confirm.json) }
+            catching { restore(confirm.json) }
                 .onSuccess { result ->
                     setStatus(BackupUiState.Ready(lastBackup = lastBackupFile, localCounts = result.counts))
                 }
@@ -162,7 +163,7 @@ class BackupViewModel(
         val action = pendingAction
         if (action != null) {
             viewModelScope.launch {
-                runCatching { action() }
+                catching { action() }
                     .onSuccess { pendingAction = null }
                     .onFailure(::handleFailure)
             }
@@ -217,7 +218,7 @@ class BackupViewModel(
     private fun runAuthed(action: suspend () -> Unit) {
         pendingAction = action
         viewModelScope.launch {
-            runCatching { action() }
+            catching { action() }
                 .onSuccess { pendingAction = null }
                 .onFailure(::handleFailure)
         }

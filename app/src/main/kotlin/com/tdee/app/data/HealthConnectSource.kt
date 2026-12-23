@@ -16,8 +16,8 @@ import java.time.Instant
  * @param time        Instant the measurement was taken (WeightRecord.time).
  * @param weightKg    Body weight in kilograms (WeightRecord.weight.inKilograms).
  * @param bodyFatPct  Body-fat percentage if available; null otherwise.
- *                    DEVICE-VERIFICATION-PENDING: body fat comes from a separate
- *                    BodyFatRecord read; see [RealHealthConnectSource] comments.
+ *                    Health Connect keeps it in a separate
+ *                    BodyFatRecord, which [RealHealthConnectSource] does not read.
  */
 data class HcWeight(
     val uid: String,

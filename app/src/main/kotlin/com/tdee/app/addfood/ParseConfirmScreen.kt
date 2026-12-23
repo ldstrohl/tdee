@@ -12,21 +12,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,22 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import com.tdee.app.data.Macro
+import com.tdee.app.ui.Hint
+import com.tdee.app.ui.NameDialog
+import com.tdee.app.ui.NumberField
+import com.tdee.app.ui.PastDatePickerDialog
+import com.tdee.app.ui.ScreenHeader
+import com.tdee.app.ui.dayLabel
+import com.tdee.app.ui.label
+import com.tdee.domain.Macro
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParseConfirmScreen(
     viewModel: ParseConfirmViewModel,
@@ -61,7 +56,6 @@ fun ParseConfirmScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val saved by viewModel.saved.collectAsState()
-    val mealSaved by viewModel.mealSaved.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
 
     LaunchedEffect(saved) {
@@ -96,74 +90,27 @@ fun ParseConfirmScreen(
             .addOnFailureListener { viewModel.scannerFailed() }
     }
 
-    val today = remember { LocalDate.now() }
     var showDatePicker by remember { mutableStateOf(false) }
     var showSaveAsMealDialog by remember { mutableStateOf(false) }
-    var mealName by remember { mutableStateOf("") }
     // Null until the user edits the meal-name field; until then it follows the suggestion.
     var editedMealName by remember { mutableStateOf<String?>(null) }
     val mealNameInput = editedMealName ?: state.suggestedMealName
 
-    val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = selectedDate
-            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        selectableDates = object : androidx.compose.material3.SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                val date = Instant.ofEpochMilli(utcTimeMillis)
-                    .atZone(ZoneOffset.UTC).toLocalDate()
-                return !date.isAfter(today)
-            }
-        },
-    )
-
     if (showDatePicker) {
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        val picked = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneOffset.UTC).toLocalDate()
-                        viewModel.setSelectedDate(picked)
-                    }
-                    showDatePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        PastDatePickerDialog(
+            onPick = { viewModel.setSelectedDate(it); showDatePicker = false },
+            onDismiss = { showDatePicker = false },
+            initialDate = selectedDate,
+        )
     }
 
     if (showSaveAsMealDialog) {
-        AlertDialog(
-            onDismissRequest = { showSaveAsMealDialog = false; mealName = "" },
-            title = { Text("Save meal & add") },
-            text = {
-                OutlinedTextField(
-                    value = mealName,
-                    onValueChange = { mealName = it },
-                    label = { Text("Meal name") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.saveMealAndAdd(mealName)
-                        showSaveAsMealDialog = false
-                        mealName = ""
-                    },
-                    enabled = mealName.isNotBlank(),
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSaveAsMealDialog = false; mealName = "" }) {
-                    Text("Cancel")
-                }
-            },
+        NameDialog(
+            title = "Save meal & add",
+            initialName = mealNameInput,
+            confirmLabel = "Save",
+            onConfirm = { viewModel.saveMealAndAdd(it); showSaveAsMealDialog = false },
+            onDismiss = { showSaveAsMealDialog = false },
         )
     }
 
@@ -176,28 +123,16 @@ fun ParseConfirmScreen(
             .padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (state.appendMode) "Add to meal" else "Add food",
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            TextButton(onClick = onDone) { Text("Back") }
-        }
+        ScreenHeader(if (state.appendMode) "Add to meal" else "Add food", onDone)
 
         // Date selector — defaults to today; tap to log to a prior day. Hidden in append mode:
         // appended items always land on the target meal's existing log-day.
         if (!state.appendMode) {
-            val dateLabel = if (selectedDate == today) "Today" else
-                selectedDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
             OutlinedButton(
                 onClick = { showDatePicker = true },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Logging for: $dateLabel")
+                Text("Logging for: ${dayLabel(selectedDate)}")
             }
         }
 
@@ -249,11 +184,7 @@ fun ParseConfirmScreen(
             Text("Parse")
         }
 
-        Text(
-            "Review and fill in the numbers for each item, then save.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Hint("Review and fill in the numbers for each item, then save.")
 
         state.parseError?.let { error ->
             Card(
@@ -280,10 +211,10 @@ fun ParseConfirmScreen(
                     Text("Meal totals", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "%,d kcal · P %d g · F %d g · C %d g".format(
-                            state.totalKcal.toInt(),
-                            state.totalProteinG.toInt(),
-                            state.totalFatG.toInt(),
-                            state.totalCarbG.toInt(),
+                            state.totals.kcal.toInt(),
+                            state.totals.proteinG.toInt(),
+                            state.totals.fatG.toInt(),
+                            state.totals.carbG.toInt(),
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -294,13 +225,7 @@ fun ParseConfirmScreen(
         state.items.forEachIndexed { index, item ->
             ItemCard(
                 item = item,
-                onName = { viewModel.setName(index, it) },
-                onKcal = { viewModel.setKcal(index, it) },
-                onProtein = { viewModel.setProteinG(index, it) },
-                onFat = { viewModel.setFatG(index, it) },
-                onCarb = { viewModel.setCarbG(index, it) },
-                onGrams = { viewModel.setGrams(index, it) },
-                onFactor = { viewModel.setFactor(index, it) },
+                onChange = { change -> viewModel.updateItem(index, change) },
                 onRemove = { viewModel.removeItem(index) },
             )
         }
@@ -320,14 +245,6 @@ fun ParseConfirmScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
-
-            if (mealSaved) {
-                Text(
-                    "Meal saved to library.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
         }
 
         state.mealSaveError?.let { error ->
@@ -383,26 +300,14 @@ fun ParseConfirmScreen(
 /** Short, understated note for macros the row estimated rather than read off a label. */
 private fun estimatedMacroCaption(estimated: Set<Macro>): String? {
     if (estimated.isEmpty()) return null
-    val names = estimated.sortedBy { it.ordinal }.joinToString(", ") { macro ->
-        when (macro) {
-            Macro.PROTEIN -> "Protein"
-            Macro.FAT -> "Fat"
-            Macro.CARB -> "Carbs"
-        }
-    }
+    val names = estimated.sorted().joinToString(", ") { if (it == Macro.CARB) "Carbs" else it.label() }
     return "$names estimated — not on the label"
 }
 
 @Composable
 private fun ItemCard(
     item: EditableFoodItem,
-    onName: (String) -> Unit,
-    onKcal: (String) -> Unit,
-    onProtein: (String) -> Unit,
-    onFat: (String) -> Unit,
-    onCarb: (String) -> Unit,
-    onGrams: (String) -> Unit,
-    onFactor: (String) -> Unit,
+    onChange: ((EditableFoodItem) -> EditableFoodItem) -> Unit,
     onRemove: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -423,78 +328,29 @@ private fun ItemCard(
 
             OutlinedTextField(
                 value = item.name,
-                onValueChange = onName,
+                onValueChange = { v -> onChange { it.copy(name = v) } },
                 label = { Text("Food name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             estimatedMacroCaption(item.estimatedMacros)?.let { caption ->
-                Text(
-                    caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Hint(caption)
             }
 
-            OutlinedTextField(
-                value = item.kcal,
-                onValueChange = onKcal,
-                label = { Text("Calories (kcal)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            NumberField("Calories (kcal)", item.kcal, { v -> onChange { it.copy(kcal = v) } })
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = item.proteinG,
-                    onValueChange = onProtein,
-                    label = { Text("Protein (g)") },
-                    placeholder = { Text("0") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = item.fatG,
-                    onValueChange = onFat,
-                    label = { Text("Fat (g)") },
-                    placeholder = { Text("0") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
+                val field = Modifier.weight(1f)
+                NumberField("Protein (g)", item.proteinG, { v -> onChange { it.copy(proteinG = v) } }, field, "0")
+                NumberField("Fat (g)", item.fatG, { v -> onChange { it.copy(fatG = v) } }, field, "0")
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = item.carbG,
-                    onValueChange = onCarb,
-                    label = { Text("Carbs (g)") },
-                    placeholder = { Text("0") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = item.grams,
-                    onValueChange = onGrams,
-                    label = { Text("Serving (g)") },
-                    placeholder = { Text("—") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = item.factor,
-                    onValueChange = onFactor,
-                    label = { Text("×") },
-                    placeholder = { Text("1") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
+                val field = Modifier.weight(1f)
+                NumberField("Carbs (g)", item.carbG, { v -> onChange { it.copy(carbG = v) } }, field, "0")
+                NumberField("Serving (g)", item.grams, { v -> onChange { it.copy(grams = v) } }, field, "—")
+                NumberField("×", item.factor, { v -> onChange { it.copy(factor = v) } }, field, "1")
             }
         }
     }

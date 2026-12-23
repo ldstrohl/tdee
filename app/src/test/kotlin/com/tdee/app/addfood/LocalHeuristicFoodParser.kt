@@ -1,5 +1,6 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 /**
  * Local, offline [FoodParser] that splits text into named items with zero macros.
  *
@@ -8,8 +9,8 @@ package com.tdee.app.addfood
  * confirmation screen so the user fills in the numbers manually.
  *
  * Heuristic: split [text] into items on commas and the word "and" (case-insensitive), trim each,
- * drop blanks, and emit one [ParsedFoodItem] per item using the item text as [ParsedFoodItem.name]
- * with zero/blank quantity, grams, kcal and macros and [ParsedFoodItem.needsConfirmation] = true.
+ * drop blanks, and emit one [FoodItem] per item using the item text as [FoodItem.name]
+ * with zero/blank quantity, grams, kcal and macros and [FoodItem.needsConfirmation] = true.
  */
 class LocalHeuristicFoodParser : FoodParser {
 
@@ -19,16 +20,13 @@ class LocalHeuristicFoodParser : FoodParser {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .map { item ->
-                ParsedFoodItem(
+                FoodItem(
                     name = item,
-                    displayQuantity = 0.0,
-                    unit = "",
                     grams = null,
                     kcal = 0.0,
                     proteinG = 0.0,
                     fatG = 0.0,
                     carbG = 0.0,
-                    needsConfirmation = true,
                 )
             }
         return ParseResult.Success(items)

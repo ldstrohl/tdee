@@ -101,6 +101,8 @@ object LabelPhoto {
             null
         } catch (_: SecurityException) {
             null
+        } catch (_: OutOfMemoryError) {
+            null
         }
     }
 

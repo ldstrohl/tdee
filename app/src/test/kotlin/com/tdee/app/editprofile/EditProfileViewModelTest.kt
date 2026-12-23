@@ -7,8 +7,7 @@ import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.app.data.WeightEntryDao
 import com.tdee.app.onboarding.GoalSelection
-import com.tdee.app.onboarding.lbPerWeekToKgPerWeek
-import com.tdee.app.onboarding.lbToKg
+import com.tdee.domain.lbToKg
 import com.tdee.domain.ActivityLevel
 import com.tdee.domain.Sex
 import kotlinx.coroutines.Dispatchers
@@ -117,14 +116,14 @@ class EditProfileViewModelTest {
 
         val updatedProfile = baseProfile.copy(
             goalWeightKg = lbToKg(160.0),
-            goalRateKgPerWeek = -lbPerWeekToKgPerWeek(0.5),
+            goalRateKgPerWeek = -lbToKg(0.5),
         )
         repo.updateProfile(updatedProfile)
 
         val saved = db.userProfileDao().get(userId)
         assertNotNull(saved)
         assertEquals(lbToKg(160.0), saved!!.goalWeightKg!!, 0.001)
-        assertEquals(-lbPerWeekToKgPerWeek(0.5), saved.goalRateKgPerWeek, 0.0001)
+        assertEquals(-lbToKg(0.5), saved.goalRateKgPerWeek, 0.0001)
 
         val weightCountAfter = weightEntryDao.getAll(userId).size
         assertEquals("updateProfile must not insert any weight entry", 0, weightCountAfter)
@@ -242,7 +241,7 @@ class EditProfileViewModelTest {
         vm.saved.filter { it }.first()
 
         val saved = db.userProfileDao().get(userId)!!
-        assertEquals(-lbPerWeekToKgPerWeek(1.0), saved.goalRateKgPerWeek, 0.0001)
+        assertEquals(-lbToKg(1.0), saved.goalRateKgPerWeek, 0.0001)
     }
 
     @Test

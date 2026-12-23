@@ -141,7 +141,7 @@ class WeightViewModelTest {
         assertTrue("trend has at least two points", s.visiblePoints.size >= 2)
         // EMA is expressed in lb (~80 kg → ~176 lb).
         assertTrue("EMA is in lb", s.visiblePoints.last().emaLb > 150.0)
-        assertNotNull("goal line is set", s.goalLb)
+        assertTrue("goal line is set", s.projection is ProjectionUi.Ready)
         assertEquals(HcAvailability.CONNECTED, s.hc)
     }
 
@@ -242,7 +242,6 @@ class WeightViewModelTest {
 
         val projReady = s.projection as? ProjectionUi.Ready
         assertNotNull("projection is Ready when a goal is set", projReady)
-        assertEquals(s.goalLb, projReady!!.goalLb)
     }
 
     @Test

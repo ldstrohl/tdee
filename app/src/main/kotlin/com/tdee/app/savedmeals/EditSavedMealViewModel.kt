@@ -1,16 +1,13 @@
 package com.tdee.app.savedmeals
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
-import com.tdee.app.dashboard.formatFactor
 import com.tdee.app.data.FoodItem
 import com.tdee.app.data.SavedMealEntity
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.scaledBy
+import com.tdee.app.ui.formatFactor
+import com.tdee.app.ui.toAmountOrNull
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -50,15 +47,6 @@ class EditSavedMealViewModel(
     private fun update(change: (SavedMealEntity) -> SavedMealEntity) {
         viewModelScope.launch { repo.updateSavedMeal(savedMealId, change) }
     }
-
-    companion object {
-        fun factory(savedMealId: Long): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                EditSavedMealViewModel(app.container.repository, savedMealId)
-            }
-        }
-    }
 }
 
 /** Text fields of the item dialog. Blank macros mean 0; a blank serving means unknown. */
@@ -85,14 +73,12 @@ data class SavedMealItemForm(
     fun toItem(): FoodItem? {
         return FoodItem(
             name = name.trim().ifEmpty { return null },
-            kcal = amount(kcal) ?: return null,
-            proteinG = amount(proteinG.ifBlank { "0" }) ?: return null,
-            fatG = amount(fatG.ifBlank { "0" }) ?: return null,
-            carbG = amount(carbG.ifBlank { "0" }) ?: return null,
-            grams = if (grams.isBlank()) null else amount(grams) ?: return null,
+            kcal = kcal.toAmountOrNull() ?: return null,
+            proteinG = proteinG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            fatG = fatG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            carbG = carbG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            grams = if (grams.isBlank()) null else grams.toAmountOrNull() ?: return null,
             factor = factor,
         )
     }
-
-    private fun amount(text: String): Double? = text.toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() }
 }
