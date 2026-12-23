@@ -29,7 +29,7 @@ internal suspend fun OkHttpClient.send(request: Request): HttpReply = suspendCan
         override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
 
         override fun onResponse(call: Call, response: Response) = cont.resumeWith(
-            runCatching { response.use { HttpReply(it.code, it.body?.string().orEmpty()) } },
+            runCatching { response.use { HttpReply(it.code, it.body.string()) } },
         )
     })
 }

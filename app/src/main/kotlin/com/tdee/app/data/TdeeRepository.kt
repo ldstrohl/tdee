@@ -465,7 +465,7 @@ class TdeeRepository(
                 val title = rep.mealName ?: "Meal · ${groupRows.size} items"
                 RankedResult(
                     MealSearchResult.LoggedMeal(
-                        mealId = rep.mealId!!,
+                        mealId = rep.mealId,
                         title = title,
                         items = groupRows.map { it.toItem() },
                         lastLogged = rep.timestamp,

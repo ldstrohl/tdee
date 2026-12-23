@@ -194,7 +194,6 @@ fun ChartDetailScreen(
                 val hasData = when (type) {
                     ChartType.TREND -> state.visiblePoints.size >= 2
                     ChartType.EXPENDITURE -> state.visibleExpenditurePoints.size >= 2
-                    else -> false
                 }
                 if (!hasData) {
                     Text(
@@ -242,7 +241,6 @@ fun ChartDetailScreen(
                                     xDomain = win,
                                 )
                             }
-                            else -> {}
                         }
                     }
                 }

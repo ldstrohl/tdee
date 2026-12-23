@@ -100,7 +100,7 @@ private fun mapProduct(product: JSONObject, barcode: String): ProductLookup {
     val grams = if (!usesServing) 100.0 else {
         when (product.optString("serving_quantity_unit", "g").trim().lowercase()) {
             "g", "" -> servingQuantity
-            "mg" -> servingQuantity!! / 1000.0
+            "mg" -> servingQuantity / 1000.0
             else -> null // e.g. "ml": a volume, not a mass
         }
     }
