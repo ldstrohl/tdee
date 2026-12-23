@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
+import com.tdee.app.data.mealEntries
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
-import com.tdee.app.data.NewFoodItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.domain.ActivityLevel
@@ -116,7 +118,6 @@ class EditMealViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -139,8 +140,8 @@ class EditMealViewModelTest {
 
     private suspend fun seedMeal(): String = repo.addFoodGroup(
         listOf(
-            NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-            NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+            FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+            FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
         ),
         mealName = "Breakfast",
     )
@@ -163,7 +164,7 @@ class EditMealViewModelTest {
         assertEquals(listOf(0.6, 0.8), fats)
         val carbs = updated.map { it.carbG }.sorted()
         assertEquals(listOf(50.0, 54.0), carbs)
-        // grams was never set (NewFoodItem.grams = null), so the 0.0 "unknown" sentinel is preserved.
+        // grams was never set (FoodItem.grams = null), so the 0.0 "unknown" sentinel is preserved.
         val grams = updated.map { it.grams }.sorted()
         assertEquals(listOf(0.0, 0.0), grams)
     }

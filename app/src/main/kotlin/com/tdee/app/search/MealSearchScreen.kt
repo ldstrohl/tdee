@@ -30,7 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.tdee.app.data.MealSearchItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.MealSearchResult
 import com.tdee.app.ui.MealMultiplierDialog
 import java.time.ZoneId
@@ -49,7 +49,7 @@ fun MealSearchScreen(
     // Result awaiting a scale-factor pick before logging.
     var logging by remember { mutableStateOf<MealSearchResult?>(null) }
     // Individual item (within an expanded result) awaiting a scale-factor pick before logging.
-    var loggingItem by remember { mutableStateOf<MealSearchItem?>(null) }
+    var loggingItem by remember { mutableStateOf<FoodItem?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -136,7 +136,7 @@ private fun MealSearchResultRow(
     onToggleExpanded: () -> Unit,
     justLogged: String?,
     onLog: () -> Unit,
-    onLogItem: (MealSearchItem) -> Unit,
+    onLogItem: (FoodItem) -> Unit,
 ) {
     val sourceLabel = remember(result) {
         when (result) {

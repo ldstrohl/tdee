@@ -1,6 +1,8 @@
 package com.tdee.app.checkin
 
 import androidx.room.Room
+import com.tdee.app.data.insert
+import com.tdee.app.data.activeTargets
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.FoodEntryEntity
@@ -130,7 +132,6 @@ class CheckinViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,

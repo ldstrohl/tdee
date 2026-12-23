@@ -1,11 +1,15 @@
 package com.tdee.app.dashboard
 
 import androidx.room.Room
+import com.tdee.app.data.insert
+import com.tdee.app.data.addFood
+import com.tdee.app.data.proposedTargets
+import com.tdee.app.data.currentTrendKg
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.FoodEntryEntity
 import com.tdee.app.data.FoodSourceDb
-import com.tdee.app.data.NewFoodItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.app.data.WeightEntryEntity
@@ -139,7 +143,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -306,7 +309,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -463,8 +465,8 @@ class DashboardViewModelTest {
         // Insert a meal group on today's log-day via the repo (clock = 2026-06-21).
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -488,10 +490,10 @@ class DashboardViewModelTest {
     @Test
     fun `deleteMeal does not affect entries from other groups`() = runTest {
         val mealId1 = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null))
+            listOf(FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null))
         )
 
         val vm = viewModel(fixedDay)
@@ -514,8 +516,8 @@ class DashboardViewModelTest {
         // Insert a meal group on today's log-day (2026-06-21) via the repo.
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -583,7 +585,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -631,7 +632,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -679,7 +679,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -802,7 +801,7 @@ class DashboardViewModelTest {
     @Test
     fun `saveMealFromGroup on success sets a confirmation message naming the meal`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         val vm = viewModel(fixedDay)
         vm.dayFoods.filter { it.isNotEmpty() }.first()
@@ -848,7 +847,7 @@ class DashboardViewModelTest {
     @Test
     fun `clearSaveMealMessage resets the message to null`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         val vm = viewModel(fixedDay)
         vm.dayFoods.filter { it.isNotEmpty() }.first()
@@ -872,7 +871,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { "no-such-user" },
             zone = zone,
@@ -894,7 +892,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { userId2 },
             zone = zone,

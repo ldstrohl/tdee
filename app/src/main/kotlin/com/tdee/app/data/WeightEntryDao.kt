@@ -31,13 +31,6 @@ interface WeightEntryDao {
     @Query("SELECT * FROM weight_entry WHERE userId = :userId ORDER BY timestamp ASC")
     suspend fun getAll(userId: String): List<WeightEntryEntity>
 
-    @Query("DELETE FROM weight_entry WHERE id = :id")
-    suspend fun deleteById(id: Long)
-
     @Query("DELETE FROM weight_entry WHERE userId = :userId")
     suspend fun deleteAll(userId: String)
-
-    /** Delete all rows across all users — for test teardown only. */
-    @Query("DELETE FROM weight_entry")
-    suspend fun deleteAll()
 }

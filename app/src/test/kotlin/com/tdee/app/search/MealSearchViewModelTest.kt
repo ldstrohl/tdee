@@ -1,11 +1,12 @@
 package com.tdee.app.search
 
 import androidx.room.Room
+import com.tdee.app.data.addFood
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
-import com.tdee.app.data.MealSearchItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.MealSearchResult
-import com.tdee.app.data.NewFoodItem
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.domain.ActivityLevel
@@ -75,7 +76,6 @@ class MealSearchViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -96,10 +96,10 @@ class MealSearchViewModelTest {
     @Test
     fun `typing a query yields matching results`() = runTest {
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)),
+            listOf(FoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)),
             mealName = "Chicken Bowl",
         )
-        repo.saveMeal("Green Smoothie", listOf(NewFoodItem("Spinach", 20.0, 2.0, 0.0, 3.0, null)))
+        repo.saveMeal("Green Smoothie", listOf(FoodItem("Spinach", 20.0, 2.0, 0.0, 3.0, null)))
 
         val vm = MealSearchViewModel(repo, logDate, debounceMillis = 0)
         val job = launch { vm.results.collect {} }
@@ -123,11 +123,11 @@ class MealSearchViewModelTest {
     @Test
     fun `rapid successive setQuery calls reflect only the final query`() = runTest {
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)),
+            listOf(FoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)),
             mealName = "Chicken Bowl",
         )
         repo.addFoodGroup(
-            listOf(NewFoodItem("Salmon", 350.0, 34.0, 20.0, 0.0, null)),
+            listOf(FoodItem("Salmon", 350.0, 34.0, 20.0, 0.0, null)),
             mealName = "Salmon Dinner",
         )
 
@@ -155,12 +155,12 @@ class MealSearchViewModelTest {
     fun `logging a Saved result inserts its items scaled by factor onto logDate`() = runTest {
         val savedMealId = repo.saveMeal(
             "Shake",
-            listOf(NewFoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
         )
         val result = MealSearchResult.Saved(
             savedMealId = savedMealId,
             title = "Shake",
-            items = listOf(MealSearchItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            items = listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
         )
 
         val vm = MealSearchViewModel(repo, logDate, debounceMillis = 0)
@@ -183,13 +183,13 @@ class MealSearchViewModelTest {
     @Test
     fun `logging a LoggedMeal result creates a new mealId group on logDate`() = runTest {
         val sourceMealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Toast", 200.0, 6.0, 4.0, 30.0, null)),
+            listOf(FoodItem("Toast", 200.0, 6.0, 4.0, 30.0, null)),
             mealName = "Breakfast",
         )
         val result = MealSearchResult.LoggedMeal(
             mealId = sourceMealId,
             title = "Breakfast",
-            items = listOf(MealSearchItem("Toast", 200.0, 6.0, 4.0, 30.0, null)),
+            items = listOf(FoodItem("Toast", 200.0, 6.0, 4.0, 30.0, null)),
             lastLogged = fixedNow,
         )
 
@@ -212,14 +212,15 @@ class MealSearchViewModelTest {
 
     @Test
     fun `logging a LoggedEntry result inserts a standalone copy on logDate`() = runTest {
-        val entryId = repo.addFood(
+        repo.addFood(
             name = "Apple", kcal = 95.0, proteinG = 0.5, fatG = 0.3, carbG = 25.0,
             loggedDate = logDate.minusDays(3),
         )
+        val entryId = repo.foodEntriesForDate(logDate.minusDays(3)).single().id
         val result = MealSearchResult.LoggedEntry(
             entryId = entryId,
             title = "Apple",
-            items = listOf(MealSearchItem("Apple", 95.0, 0.5, 0.3, 25.0, null)),
+            items = listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)),
             lastLogged = fixedNow,
         )
 
@@ -240,7 +241,7 @@ class MealSearchViewModelTest {
 
     @Test
     fun `logItem inserts the item scaled by factor onto logDate and sets justLogged`() = runTest {
-        val item = MealSearchItem("Rice", 200.0, 4.0, 0.5, 44.0, 150.0)
+        val item = FoodItem("Rice", 200.0, 4.0, 0.5, 44.0, 150.0)
 
         val vm = MealSearchViewModel(repo, logDate, debounceMillis = 0)
         assertEquals(null, vm.justLogged.value)
@@ -270,12 +271,12 @@ class MealSearchViewModelTest {
     fun `justLogged becomes the logged result's key`() = runTest {
         val savedMealId = repo.saveMeal(
             "Shake",
-            listOf(NewFoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
         )
         val result = MealSearchResult.Saved(
             savedMealId = savedMealId,
             title = "Shake",
-            items = listOf(MealSearchItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            items = listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
         )
 
         val vm = MealSearchViewModel(repo, logDate, debounceMillis = 0)
@@ -293,8 +294,8 @@ class MealSearchViewModelTest {
 
     @Test
     fun `blank query returns saved meals in browse mode`() = runTest {
-        repo.saveMeal("First", listOf(NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
-        repo.saveMeal("Second", listOf(NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("First", listOf(FoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("Second", listOf(FoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
 
         val vm = MealSearchViewModel(repo, logDate, debounceMillis = 0)
         val job = launch { vm.results.collect {} }

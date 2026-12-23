@@ -6,9 +6,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tdee.app.TdeeApplication
-import com.tdee.app.data.MealSearchItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.MealSearchResult
 import com.tdee.app.data.TdeeRepository
+import com.tdee.app.data.scaledBy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,18 +61,9 @@ class MealSearchViewModel(
     }
 
     /** Logs a single item from within a matched meal as a standalone food entry, scaled by [factor]. */
-    fun logItem(item: MealSearchItem, factor: Double) {
+    fun logItem(item: FoodItem, factor: Double) {
         viewModelScope.launch {
-            repo.addFood(
-                name = item.name,
-                kcal = item.kcal * factor,
-                proteinG = item.proteinG * factor,
-                fatG = item.fatG * factor,
-                carbG = item.carbG * factor,
-                grams = item.grams?.let { it * factor },
-                mealId = null,
-                loggedDate = logDate,
-            )
+            repo.addFoodItems(listOf(item.scaledBy(factor)), logDate)
             justLogged.value = item.name
         }
     }

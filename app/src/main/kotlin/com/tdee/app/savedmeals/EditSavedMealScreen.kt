@@ -31,7 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tdee.app.dashboard.formatFactor
-import com.tdee.app.data.SavedMealItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.ui.MealMultiplierDialog
 
 @Composable
@@ -168,7 +168,7 @@ fun EditSavedMealScreen(
     }
 }
 
-private fun macroSummary(items: List<SavedMealItem>): String = "%,d kcal · P %d F %d C %d".format(
+private fun macroSummary(items: List<FoodItem>): String = "%,d kcal · P %d F %d C %d".format(
     items.sumOf { it.kcal }.toInt(),
     items.sumOf { it.proteinG }.toInt(),
     items.sumOf { it.fatG }.toInt(),
@@ -179,7 +179,7 @@ private fun macroSummary(items: List<SavedMealItem>): String = "%,d kcal · P %d
 private fun ItemDialog(
     title: String,
     initial: SavedMealItemForm,
-    onSave: (SavedMealItem) -> Unit,
+    onSave: (FoodItem) -> Unit,
     onDismiss: () -> Unit,
     onRemove: (() -> Unit)? = null,
 ) {

@@ -42,7 +42,6 @@ class BackupManager(
     private val foodDao: FoodEntryDao,
     private val targetDao: TargetPeriodDao,
     private val savedMealDao: SavedMealDao,
-    private val trendCacheDao: WeightTrendCacheDao,
     private val currentUser: CurrentUser,
     private val themeStore: ThemeStore,
     private val snapshotDir: File,
@@ -110,8 +109,6 @@ class BackupManager(
             foodDao.deleteAll(uid)
             targetDao.deleteAll(uid)
             savedMealDao.deleteAll(uid)
-            // Derived cache — TdeeRepository recomputes it on next read, so it is never restored.
-            trendCacheDao.deleteAll(uid)
 
             data.profile?.let { profileDao.upsert(it.copy(userId = uid)) }
             // id = 0 lets SQLite assign fresh ids: reusing backup ids under REPLACE could clobber a

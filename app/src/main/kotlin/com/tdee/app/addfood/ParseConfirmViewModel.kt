@@ -7,7 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.tdee.app.TdeeApplication
 import com.tdee.app.data.Macro
-import com.tdee.app.data.NewFoodItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.ProductLookup
 import com.tdee.app.data.ProductLookupService
 import com.tdee.app.data.TdeeRepository
@@ -384,9 +384,9 @@ class ParseConfirmViewModel(
         }
     }
 
-    private fun validItems(): List<NewFoodItem> =
+    private fun validItems(): List<FoodItem> =
         _state.value.items.filter { it.isValid }.map { item ->
-            NewFoodItem(
+            FoodItem(
                 name = item.name.trim(),
                 kcal = item.kcalDouble!!,
                 proteinG = item.proteinG.toDoubleOrNull()?.takeIf { v -> v >= 0 && v.isFinite() } ?: 0.0,

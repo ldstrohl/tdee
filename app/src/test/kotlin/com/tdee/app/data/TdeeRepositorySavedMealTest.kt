@@ -5,6 +5,9 @@ import com.tdee.domain.ActivityLevel
 import com.tdee.domain.Sex
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,7 +68,6 @@ class TdeeRepositorySavedMealTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -87,8 +89,8 @@ class TdeeRepositorySavedMealTest {
         val id = repo.saveMeal(
             name = "Breakfast",
             items = listOf(
-                NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             ),
         )
 
@@ -115,7 +117,7 @@ class TdeeRepositorySavedMealTest {
 
     @Test
     fun `saveMeal sets createdAt to clock instant`() = runTest {
-        repo.saveMeal("Lunch", listOf(NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null)))
+        repo.saveMeal("Lunch", listOf(FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null)))
 
         val meals = repo.observeSavedMeals().first()
         assertEquals(fixedNow, meals[0].createdAt)
@@ -124,8 +126,8 @@ class TdeeRepositorySavedMealTest {
     @Test
     fun `observeSavedMeals returns meals newest first`() = runTest {
         // Two meals inserted at same fixed clock — second insert gets higher auto-id.
-        repo.saveMeal("First", listOf(NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
-        repo.saveMeal("Second", listOf(NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("First", listOf(FoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("Second", listOf(FoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
 
         val meals = repo.observeSavedMeals().first()
         assertEquals(2, meals.size)
@@ -135,10 +137,10 @@ class TdeeRepositorySavedMealTest {
     }
 
     @Test
-    fun `Converters round-trips SavedMealItem factor`() {
+    fun `Converters round-trips FoodItem factor`() {
         val converters = Converters()
         val items = listOf(
-            SavedMealItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0, factor = 2.0),
+            FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0, factor = 2.0),
         )
 
         val json = converters.fromSavedMealItems(items)
@@ -159,7 +161,7 @@ class TdeeRepositorySavedMealTest {
 
     @Test
     fun `deleteSavedMeal removes the meal`() = runTest {
-        val id = repo.saveMeal("ToDelete", listOf(NewFoodItem("X", 100.0, 0.0, 0.0, 0.0, null)))
+        val id = repo.saveMeal("ToDelete", listOf(FoodItem("X", 100.0, 0.0, 0.0, 0.0, null)))
         repo.deleteSavedMeal(id)
 
         val meals = repo.observeSavedMeals().first()
@@ -174,8 +176,8 @@ class TdeeRepositorySavedMealTest {
     fun `saveMealFromGroup snapshots the group's items`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, 150.0, factor = 2.0),
-                NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null),
+                FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, 150.0, factor = 2.0),
+                FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null),
             ),
         )
 
@@ -243,7 +245,7 @@ class TdeeRepositorySavedMealTest {
         val savedId = repo.saveMeal(
             "Dinner",
             listOf(
-                NewFoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0),
+                FoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0),
             ),
         )
 
@@ -270,7 +272,7 @@ class TdeeRepositorySavedMealTest {
     fun `logSavedMeal with factor scales kcal and macros`() = runTest {
         val savedId = repo.saveMeal(
             "Dinner",
-            listOf(NewFoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0)),
+            listOf(FoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0)),
         )
 
         repo.logSavedMeal(savedId, factor = 1.5)
@@ -288,7 +290,7 @@ class TdeeRepositorySavedMealTest {
     fun `logSavedMeal scaleFactor is item factor times meal multiplier`() = runTest {
         val savedId = repo.saveMeal(
             "Dinner",
-            listOf(NewFoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0, factor = 2.0)),
+            listOf(FoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0, factor = 2.0)),
         )
 
         repo.logSavedMeal(savedId, factor = 1.5)
@@ -303,7 +305,7 @@ class TdeeRepositorySavedMealTest {
     fun `logSavedMeal with default factor 1point0 leaves values unchanged`() = runTest {
         val savedId = repo.saveMeal(
             "Dinner",
-            listOf(NewFoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0)),
+            listOf(FoodItem("Pasta", 350.0, 12.0, 3.0, 68.0, 200.0)),
         )
 
         repo.logSavedMeal(savedId)
@@ -320,8 +322,8 @@ class TdeeRepositorySavedMealTest {
     fun `repeatMeal creates a distinct new group with same item values`() = runTest {
         val originalMealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null),
-                NewFoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null),
+                FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null),
+                FoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null),
             ),
         )
 
@@ -343,7 +345,7 @@ class TdeeRepositorySavedMealTest {
     @Test
     fun `repeatMeal with factor scales every item`() = runTest {
         val originalMealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
         )
 
         val newMealId = repo.repeatMeal(originalMealId, factor = 2.0)
@@ -388,7 +390,7 @@ class TdeeRepositorySavedMealTest {
 
     @Test
     fun `repeatEntry scaleFactor is source entry scaleFactor times repeat factor`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Apple", 100.0, 2.0, 0.0, 20.0, null, factor = 2.0)))
+        repo.addFoodGroup(listOf(FoodItem("Apple", 100.0, 2.0, 0.0, 20.0, null, factor = 2.0)))
         val original = db.foodEntryDao().getActive(userId).first()
         assertEquals(2.0, original.scaleFactor, 0.001)
 
@@ -406,7 +408,7 @@ class TdeeRepositorySavedMealTest {
     fun `logSavedMeal stamps the saved meal name onto the logged group`() = runTest {
         val savedId = repo.saveMeal(
             "Lunch",
-            listOf(NewFoodItem("Sandwich", 400.0, 20.0, 15.0, 45.0, null)),
+            listOf(FoodItem("Sandwich", 400.0, 20.0, 15.0, 45.0, null)),
         )
 
         repo.logSavedMeal(savedId)
@@ -419,7 +421,7 @@ class TdeeRepositorySavedMealTest {
     @Test
     fun `repeatMeal preserves mealName from the source group`() = runTest {
         val originalMealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
             mealName = "Morning Oats",
         )
 
@@ -433,7 +435,7 @@ class TdeeRepositorySavedMealTest {
     @Test
     fun `repeatMeal with null mealName keeps mealName null`() = runTest {
         val originalMealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null)),
+            listOf(FoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null)),
         )
 
         val newMealId = repo.repeatMeal(originalMealId)
@@ -441,6 +443,17 @@ class TdeeRepositorySavedMealTest {
         val repeated = db.foodEntryDao().getActive(userId).filter { it.mealId == newMealId }
         assertEquals(1, repeated.size)
         assertNull(repeated[0].mealName)
+    }
+
+    @Test
+    fun `concurrent saved meal edits are all kept`() = runTest {
+        val id = repo.saveMeal("Snack", emptyList())
+        withContext(Dispatchers.Default) {
+            repeat(20) { n ->
+                launch { repo.updateSavedMeal(id) { it.copy(items = it.items + FoodItem("$n", 1.0, 0.0, 0.0, 0.0, null)) } }
+            }
+        }
+        assertEquals(20, repo.observeSavedMeal(id).first()!!.items.size)
     }
 
     // -----------------------------------------------------------------------
@@ -539,7 +552,7 @@ class TdeeRepositorySavedMealTest {
     fun `logSavedMeal with prior date lands the group on that day`() = runTest {
         val savedId = repo.saveMeal(
             "Breakfast",
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
         )
 
         val yesterday = LocalDate.of(2026, 6, 20)

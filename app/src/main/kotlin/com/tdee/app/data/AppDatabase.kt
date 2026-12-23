@@ -22,6 +22,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun weightEntryDao(): WeightEntryDao
     abstract fun foodEntryDao(): FoodEntryDao
     abstract fun targetPeriodDao(): TargetPeriodDao
-    abstract fun weightTrendCacheDao(): WeightTrendCacheDao
     abstract fun savedMealDao(): SavedMealDao
 }

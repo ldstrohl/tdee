@@ -55,7 +55,6 @@ class TdeeRepositorySearchTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -76,8 +75,8 @@ class TdeeRepositorySearchTest {
     fun `group matched by mealName is case-insensitive`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null),
-                NewFoodItem("Broccoli", 50.0, 4.0, 0.0, 10.0, null),
+                FoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null),
+                FoodItem("Broccoli", 50.0, 4.0, 0.0, 10.0, null),
             ),
             mealName = "Chicken Bowl",
         )
@@ -99,8 +98,8 @@ class TdeeRepositorySearchTest {
     fun `group matched by item name only returns the whole hydrated group`() = runTest {
         repo.addFoodGroup(
             listOf(
-                NewFoodItem("Salmon", 350.0, 34.0, 20.0, 0.0, null),
-                NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null),
+                FoodItem("Salmon", 350.0, 34.0, 20.0, 0.0, null),
+                FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null),
             ),
             mealName = "Dinner",
         )
@@ -123,17 +122,17 @@ class TdeeRepositorySearchTest {
     @Test
     fun `same-named meal logged three times collapses to one result with most recent lastLogged`() = runTest {
         repo.addFoodGroup(
-            listOf(NewFoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
             loggedDate = today.minusDays(10),
             mealName = "Protein Shake",
         )
         repo.addFoodGroup(
-            listOf(NewFoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
             loggedDate = today.minusDays(5),
             mealName = "Protein Shake",
         )
         val latestMealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
+            listOf(FoodItem("Whey", 120.0, 24.0, 1.0, 2.0, null)),
             loggedDate = today,
             mealName = "Protein Shake",
         )
@@ -176,13 +175,13 @@ class TdeeRepositorySearchTest {
         repo.saveMeal(
             "Green Smoothie",
             listOf(
-                NewFoodItem("Spinach", 20.0, 2.0, 0.0, 3.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Spinach", 20.0, 2.0, 0.0, 3.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             ),
         )
         repo.saveMeal(
             "Post Workout",
-            listOf(NewFoodItem("Green Tea", 0.0, 0.0, 0.0, 0.0, null)),
+            listOf(FoodItem("Green Tea", 0.0, 0.0, 0.0, 0.0, null)),
         )
 
         val results = repo.searchMeals("green")
@@ -199,7 +198,7 @@ class TdeeRepositorySearchTest {
 
     @Test
     fun `query matching only the saved-items JSON syntax does not match unrelated saved meals`() = runTest {
-        repo.saveMeal("Chicken", listOf(NewFoodItem("Chicken Breast", 165.0, 31.0, 3.6, 0.0, null)))
+        repo.saveMeal("Chicken", listOf(FoodItem("Chicken Breast", 165.0, 31.0, 3.6, 0.0, null)))
 
         val results = repo.searchMeals("kcal")
 
@@ -212,11 +211,11 @@ class TdeeRepositorySearchTest {
 
     @Test
     fun `ranking orders by title match quality then saved-before-logged then recency`() = runTest {
-        repo.saveMeal("Chicken Bowl", listOf(NewFoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)))
-        repo.saveMeal("Grilled Chicken", listOf(NewFoodItem("Chicken Thigh", 250.0, 25.0, 15.0, 0.0, null)))
-        repo.saveMeal("Salad", listOf(NewFoodItem("Chicken Breast", 165.0, 31.0, 3.6, 0.0, null)))
+        repo.saveMeal("Chicken Bowl", listOf(FoodItem("Chicken", 300.0, 30.0, 10.0, 0.0, null)))
+        repo.saveMeal("Grilled Chicken", listOf(FoodItem("Chicken Thigh", 250.0, 25.0, 15.0, 0.0, null)))
+        repo.saveMeal("Salad", listOf(FoodItem("Chicken Breast", 165.0, 31.0, 3.6, 0.0, null)))
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken Wrap", 400.0, 25.0, 12.0, 40.0, null)),
+            listOf(FoodItem("Chicken Wrap", 400.0, 25.0, 12.0, 40.0, null)),
             mealName = "Chicken Wrap",
         )
 
@@ -234,9 +233,9 @@ class TdeeRepositorySearchTest {
 
     @Test
     fun `logged result is suppressed when a saved meal has the same title`() = runTest {
-        repo.saveMeal("Omelette", listOf(NewFoodItem("Eggs", 150.0, 12.0, 10.0, 1.0, null)))
+        repo.saveMeal("Omelette", listOf(FoodItem("Eggs", 150.0, 12.0, 10.0, 1.0, null)))
         repo.addFoodGroup(
-            listOf(NewFoodItem("Eggs", 150.0, 12.0, 10.0, 1.0, null)),
+            listOf(FoodItem("Eggs", 150.0, 12.0, 10.0, 1.0, null)),
             mealName = "Omelette",
         )
 
@@ -290,7 +289,7 @@ class TdeeRepositorySearchTest {
             SavedMealEntity(
                 userId = otherUserId,
                 name = "Pizza Party",
-                items = listOf(SavedMealItem("Pizza", 500.0, 20.0, 20.0, 50.0, 200.0)),
+                items = listOf(FoodItem("Pizza", 500.0, 20.0, 20.0, 50.0, 200.0)),
                 createdAt = fixedNow,
             )
         )
@@ -323,8 +322,8 @@ class TdeeRepositorySearchTest {
 
     @Test
     fun `blank query returns all saved meals newest first`() = runTest {
-        repo.saveMeal("First", listOf(NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
-        repo.saveMeal("Second", listOf(NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("First", listOf(FoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
+        repo.saveMeal("Second", listOf(FoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
 
         val results = repo.searchMeals("   ")
 
@@ -340,7 +339,7 @@ class TdeeRepositorySearchTest {
 
     @Test
     fun `limit caps the number of results for blank and non-blank queries`() = runTest {
-        repeat(5) { i -> repo.saveMeal("Meal $i", listOf(NewFoodItem("Item $i", 100.0, 0.0, 0.0, 0.0, null))) }
+        repeat(5) { i -> repo.saveMeal("Meal $i", listOf(FoodItem("Item $i", 100.0, 0.0, 0.0, 0.0, null))) }
 
         val blankResults = repo.searchMeals("", limit = 3)
         assertEquals(3, blankResults.size)

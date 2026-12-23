@@ -1,6 +1,7 @@
 package com.tdee.app.insights
 
 import androidx.room.Room
+import com.tdee.app.data.insert
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.ChartWindow
 import com.tdee.app.data.CurrentUser
@@ -84,7 +85,6 @@ class InsightsViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,

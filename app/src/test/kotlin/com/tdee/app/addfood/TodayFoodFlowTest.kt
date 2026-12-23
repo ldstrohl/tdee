@@ -1,6 +1,8 @@
 package com.tdee.app.addfood
 
 import androidx.room.Room
+import com.tdee.app.data.insert
+import com.tdee.app.data.addFood
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.FoodEntryEntity
@@ -29,14 +31,15 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
  * Tests for the dashboard's reactive today-food Flow:
- *   [TdeeRepository.observeTodayFoodEntries]
+ *   [TdeeRepository.observeFoodEntriesForDate]
  *
  * Verifies that:
- *   - the Flow includes a food entry after [TdeeRepository.addFood]
+ *   - the Flow includes a food entry after [TdeeRepository.addFoodItems]
  *   - the Flow excludes a food entry after [TdeeRepository.softDeleteFood]
  *
  * Uses Robolectric + in-memory Room with a fixed clock (2026-06-21T12:00:00Z, UTC),
@@ -102,7 +105,6 @@ class TodayFoodFlowTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -121,8 +123,8 @@ class TodayFoodFlowTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `observeTodayFoodEntries emits empty list when no food logged today`() = runTest {
-        val list = repo.observeTodayFoodEntries().first()
+    fun `observeFoodEntriesForDate emits empty list when no food logged today`() = runTest {
+        val list = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertTrue(list.isEmpty())
     }
 
@@ -131,10 +133,10 @@ class TodayFoodFlowTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `observeTodayFoodEntries includes entry after addFood`() = runTest {
+    fun `observeFoodEntriesForDate includes entry after addFood`() = runTest {
         repo.addFood(name = "Chicken breast", kcal = 165.0, proteinG = 31.0, fatG = 3.6, carbG = 0.0)
 
-        val list = repo.observeTodayFoodEntries().first()
+        val list = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
 
         assertEquals(1, list.size)
         assertEquals("Chicken breast", list[0].name)
@@ -142,11 +144,11 @@ class TodayFoodFlowTest {
     }
 
     @Test
-    fun `observeTodayFoodEntries sums multiple entries`() = runTest {
+    fun `observeFoodEntriesForDate sums multiple entries`() = runTest {
         repo.addFood(name = "Breakfast", kcal = 400.0, proteinG = 20.0, fatG = 15.0, carbG = 45.0)
         repo.addFood(name = "Lunch", kcal = 600.0, proteinG = 35.0, fatG = 20.0, carbG = 60.0)
 
-        val list = repo.observeTodayFoodEntries().first()
+        val list = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
 
         assertEquals(2, list.size)
         val totalKcal = list.sumOf { it.kcal }
@@ -158,31 +160,31 @@ class TodayFoodFlowTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `observeTodayFoodEntries excludes soft-deleted entry`() = runTest {
+    fun `observeFoodEntriesForDate excludes soft-deleted entry`() = runTest {
         repo.addFood(name = "Yogurt", kcal = 100.0, proteinG = 10.0, fatG = 2.0, carbG = 12.0)
 
-        val listBefore = repo.observeTodayFoodEntries().first()
+        val listBefore = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertEquals(1, listBefore.size)
 
         val id = listBefore[0].id
         repo.softDeleteFood(id)
 
-        val listAfter = repo.observeTodayFoodEntries().first()
+        val listAfter = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertTrue("Soft-deleted entry should not appear in today's food flow", listAfter.isEmpty())
     }
 
     @Test
-    fun `observeTodayFoodEntries only removes deleted entry leaving others intact`() = runTest {
+    fun `observeFoodEntriesForDate only removes deleted entry leaving others intact`() = runTest {
         repo.addFood(name = "Oatmeal", kcal = 300.0, proteinG = 10.0, fatG = 5.0, carbG = 55.0)
         repo.addFood(name = "Coffee", kcal = 5.0, proteinG = 0.0, fatG = 0.0, carbG = 1.0)
 
-        val listBefore = repo.observeTodayFoodEntries().first()
+        val listBefore = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertEquals(2, listBefore.size)
 
         val oatmealId = listBefore.first { it.name == "Oatmeal" }.id
         repo.softDeleteFood(oatmealId)
 
-        val listAfter = repo.observeTodayFoodEntries().first()
+        val listAfter = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertEquals(1, listAfter.size)
         assertEquals("Coffee", listAfter[0].name)
     }
@@ -192,7 +194,7 @@ class TodayFoodFlowTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `observeTodayFoodEntries does not include entries from previous days`() = runTest {
+    fun `observeFoodEntriesForDate does not include entries from previous days`() = runTest {
         // Insert a food entry on 2026-06-20 (yesterday relative to fixedNow).
         val yesterday = Instant.parse("2026-06-20T12:00:00Z")
         db.foodEntryDao().insert(
@@ -214,7 +216,7 @@ class TodayFoodFlowTest {
             )
         )
 
-        val list = repo.observeTodayFoodEntries().first()
+        val list = repo.observeFoodEntriesForDate(LocalDate.now(fixedClock)).first()
         assertTrue("Yesterday's entries must not appear in today's food flow", list.isEmpty())
     }
 }

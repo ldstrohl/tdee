@@ -15,14 +15,15 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
  * Tests for the logging extension methods added to [TdeeRepository]:
- *   - [TdeeRepository.addFood]
+ *   - [TdeeRepository.addFoodItems]
  *   - [TdeeRepository.addWeight]
- *   - [TdeeRepository.todayFoodEntries]
- *   - [TdeeRepository.todayConsumedMacros]
+ *   - [TdeeRepository.observeFoodEntriesForDate]
+ *   - [TdeeRepository.totalMacros]
  *   - [TdeeRepository.softDeleteFood]
  *
  * Uses an in-memory Room database, a fake [CurrentUser], and a fixed [Clock].
@@ -57,7 +58,6 @@ class TdeeRepositoryLoggingTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -177,7 +177,7 @@ class TdeeRepositoryLoggingTest {
         val deletedId = db.foodEntryDao().insert(makeFoodEntry(userId, fixedNow, kcal = 700.0))
         db.foodEntryDao().softDelete(deletedId, fixedNow)
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
 
         assertEquals(1, entries.size)
         assertEquals(400.0, entries[0].kcal, 0.001)
@@ -186,7 +186,7 @@ class TdeeRepositoryLoggingTest {
 
     @Test
     fun `todayFoodEntries returns empty list when no entries today`() = runTest {
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertTrue(entries.isEmpty())
     }
 
@@ -195,17 +195,17 @@ class TdeeRepositoryLoggingTest {
         // Tomorrow's entry (2026-06-22 log-day)
         db.foodEntryDao().insert(makeFoodEntry(userId, Instant.parse("2026-06-22T06:00:00Z"), kcal = 300.0))
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertTrue(entries.isEmpty())
     }
 
     // -----------------------------------------------------------------------
-    // todayConsumedMacros
+    // totalMacros
     // -----------------------------------------------------------------------
 
     @Test
-    fun `todayConsumedMacros returns all zeros when no entries exist`() = runTest {
-        val macros = repo.todayConsumedMacros()
+    fun `totalMacros returns all zeros when no entries exist`() = runTest {
+        val macros = repo.foodEntriesForDate(LocalDate.now(fixedClock)).totalMacros()
         assertEquals(0.0, macros.kcal, 0.001)
         assertEquals(0.0, macros.proteinG, 0.001)
         assertEquals(0.0, macros.fatG, 0.001)
@@ -213,11 +213,11 @@ class TdeeRepositoryLoggingTest {
     }
 
     @Test
-    fun `todayConsumedMacros sums macros across all today entries`() = runTest {
+    fun `totalMacros sums macros across all today entries`() = runTest {
         repo.addFood("Chicken", kcal = 250.0, proteinG = 40.0, fatG = 8.0, carbG = 0.0)
         repo.addFood("Rice", kcal = 200.0, proteinG = 4.0, fatG = 1.0, carbG = 44.0)
 
-        val macros = repo.todayConsumedMacros()
+        val macros = repo.foodEntriesForDate(LocalDate.now(fixedClock)).totalMacros()
         assertEquals(450.0, macros.kcal, 0.001)
         assertEquals(44.0, macros.proteinG, 0.001)
         assertEquals(9.0, macros.fatG, 0.001)
@@ -233,11 +233,11 @@ class TdeeRepositoryLoggingTest {
         val id = db.foodEntryDao().insert(makeFoodEntry(userId, fixedNow, kcal = 300.0))
 
         // Confirm it's there first
-        assertEquals(1, repo.todayFoodEntries().size)
+        assertEquals(1, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
 
         repo.softDeleteFood(id)
 
-        assertTrue("Entry should be excluded after soft-delete", repo.todayFoodEntries().isEmpty())
+        assertTrue("Entry should be excluded after soft-delete", repo.foodEntriesForDate(LocalDate.now(fixedClock)).isEmpty())
     }
 
     @Test

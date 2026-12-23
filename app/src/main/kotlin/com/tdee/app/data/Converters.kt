@@ -1,8 +1,6 @@
 package com.tdee.app.data
 
 import androidx.room.TypeConverter
-import com.tdee.domain.ActivityLevel
-import com.tdee.domain.Sex
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -26,44 +24,10 @@ class Converters {
     @TypeConverter
     fun toLocalDate(date: LocalDate?): Long? = date?.toEpochDay()
 
-    // --- Domain enums (stored as String name) ---
+    // --- FoodItem list (stored as JSON array string) ---
 
     @TypeConverter
-    fun fromSex(value: String?): Sex? = value?.let { Sex.valueOf(it) }
-
-    @TypeConverter
-    fun toSex(sex: Sex?): String? = sex?.name
-
-    @TypeConverter
-    fun fromActivityLevel(value: String?): ActivityLevel? = value?.let { ActivityLevel.valueOf(it) }
-
-    @TypeConverter
-    fun toActivityLevel(level: ActivityLevel?): String? = level?.name
-
-    // --- App-local enums ---
-
-    @TypeConverter
-    fun fromWeightSource(value: String?): WeightSource? = value?.let { WeightSource.valueOf(it) }
-
-    @TypeConverter
-    fun toWeightSource(source: WeightSource?): String? = source?.name
-
-    @TypeConverter
-    fun fromFoodSourceDb(value: String?): FoodSourceDb? = value?.let { FoodSourceDb.valueOf(it) }
-
-    @TypeConverter
-    fun toFoodSourceDb(source: FoodSourceDb?): String? = source?.name
-
-    @TypeConverter
-    fun fromTdeeMethod(value: String?): TdeeMethodDb? = value?.let { TdeeMethodDb.valueOf(it) }
-
-    @TypeConverter
-    fun toTdeeMethod(method: TdeeMethodDb?): String? = method?.name
-
-    // --- SavedMealItem list (stored as JSON array string) ---
-
-    @TypeConverter
-    fun fromSavedMealItems(items: List<SavedMealItem>): String {
+    fun fromSavedMealItems(items: List<FoodItem>): String {
         val arr = JSONArray()
         for (item in items) {
             val obj = JSONObject()
@@ -80,11 +44,11 @@ class Converters {
     }
 
     @TypeConverter
-    fun toSavedMealItems(value: String): List<SavedMealItem> {
+    fun toSavedMealItems(value: String): List<FoodItem> {
         val arr = JSONArray(value)
         return (0 until arr.length()).map { i ->
             val obj = arr.getJSONObject(i)
-            SavedMealItem(
+            FoodItem(
                 name = obj.getString("name"),
                 kcal = obj.getDouble("kcal"),
                 proteinG = obj.getDouble("proteinG"),
