@@ -87,6 +87,9 @@ data class ParseConfirmState(
     /** Save All is enabled when at least one item is valid. Invalid items are skipped on save. */
     val canSave: Boolean get() = items.any { it.isValid }
 
+    /** Prefill for the meal-name field: the parser's name, else the whole description as typed. */
+    val suggestedMealName: String get() = mealName?.takeIf { it.isNotBlank() } ?: text
+
     /** Totals computed over valid items only, scaled by each item's factor (matches saveAll). */
     val totalKcal: Double
         get() = items.filter { it.isValid }.sumOf { (it.kcalDouble ?: 0.0) * it.factorDouble }

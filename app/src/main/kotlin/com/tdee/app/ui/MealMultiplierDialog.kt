@@ -35,6 +35,7 @@ fun MealMultiplierDialog(
     initialFactor: Double = 1.0,
     title: String = "Scale this meal",
     contextText: String? = null,
+    confirmLabel: String = "Log",
 ) {
     var text by remember { mutableStateOf(presetLabel(initialFactor)) }
     val factor = text.toDoubleOrNull()
@@ -69,7 +70,7 @@ fun MealMultiplierDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { factor?.let(onConfirm) }, enabled = isValid) { Text("Log") }
+            TextButton(onClick = { factor?.let(onConfirm) }, enabled = isValid) { Text(confirmLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

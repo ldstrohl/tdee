@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -20,6 +21,12 @@ interface SavedMealDao {
 
     @Query("SELECT * FROM saved_meal WHERE id = :id")
     suspend fun getById(id: Long): SavedMealEntity?
+
+    @Query("SELECT * FROM saved_meal WHERE id = :id")
+    fun observeById(id: Long): Flow<SavedMealEntity?>
+
+    @Update
+    suspend fun update(m: SavedMealEntity)
 
     @Query("DELETE FROM saved_meal WHERE id = :id")
     suspend fun deleteById(id: Long)
