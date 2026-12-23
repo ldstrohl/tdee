@@ -1,6 +1,7 @@
 package com.tdee.app.insights
 
 import androidx.room.Room
+import com.tdee.app.data.insert
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.ChartWindow
 import com.tdee.app.data.CurrentUser
@@ -84,7 +85,6 @@ class InsightsViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -704,7 +704,7 @@ class InsightsViewModelTest {
         awaitLoaded(vm)
 
         val state = vm.state.value
-        assertEquals(MacroWindow.TODAY, state.macroWindow)
+        assertEquals(ChartWindow.TODAY, state.macroWindow)
         assertNotNull("macroSummary should be loaded", state.macroSummary)
         // For TODAY the kcal should match our single food entry
         assertEquals(600.0, state.macroSummary!!.kcal, 1.0)
@@ -720,12 +720,12 @@ class InsightsViewModelTest {
 
         vm.setRange(ChartRange.M6)
         vm.setExpenditureRange(ChartRange.Y1)
-        vm.setMacroWindow(MacroWindow.M3)
+        vm.setMacroWindow(ChartWindow.M3)
 
         // Allow the coroutine to complete
         val state = vm.state.value
         assertEquals("Trend range unchanged", ChartRange.M6, state.selectedRange)
         assertEquals("Expenditure range unchanged", ChartRange.Y1, state.expenditureRange)
-        assertEquals("Macro window updated", MacroWindow.M3, state.macroWindow)
+        assertEquals("Macro window updated", ChartWindow.M3, state.macroWindow)
     }
 }

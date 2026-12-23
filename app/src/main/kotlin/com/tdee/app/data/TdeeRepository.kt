@@ -1,20 +1,17 @@
 package com.tdee.app.data
 
-import com.tdee.domain.DailyIntake
-import com.tdee.domain.GoalProjector
-import com.tdee.domain.KalmanTdeeEngine
-import com.tdee.domain.Projection
-import com.tdee.domain.TargetCalculator
 import com.tdee.domain.Targets
 import com.tdee.domain.TdeeEstimate
-import com.tdee.domain.TdeeMethod
-import com.tdee.domain.UserProfile
 import com.tdee.domain.kgToLb
+import com.tdee.domain.lbToKg
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Instant
@@ -24,36 +21,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.random.Random
 
-/** Input type used by [TdeeRepository.addFoodGroup] and [TdeeRepository.addFood] callers. */
-data class NewFoodItem(
-    val name: String,
-    val kcal: Double,
-    val proteinG: Double,
-    val fatG: Double,
-    val carbG: Double,
-    val grams: Double?,
-    val factor: Double = 1.0,
-)
-
-/**
- * Scales [NewFoodItem.kcal], [NewFoodItem.proteinG], [NewFoodItem.fatG], [NewFoodItem.carbG], and
- * (when non-null) [NewFoodItem.grams] by [factor]. [NewFoodItem.name] is unchanged.
- * [NewFoodItem.factor] accumulates (`factor = factor * this factor`), tracking the cumulative
- * multiplier vs. the item's native single-serving values. `factor = 1.0` is an exact no-op.
- */
-fun NewFoodItem.scaledBy(factor: Double): NewFoodItem = copy(
-    kcal = kcal * factor,
-    proteinG = proteinG * factor,
-    fatG = fatG * factor,
-    carbG = carbG * factor,
-    grams = grams?.let { it * factor },
-    factor = this.factor * factor,
-)
-
-/** Applies [scaledBy] to every item in the list. */
-fun List<NewFoodItem>.scaledBy(factor: Double): List<NewFoodItem> = map { it.scaledBy(factor) }
-
-/** Single-engine-build snapshot of the values the dashboard needs, returned by [TdeeRepository.dashboardSnapshot]. */
+/** The engine-derived values the dashboard needs, returned by [TdeeRepository.dashboardSnapshot]. */
 data class DashboardSnapshot(
     val estimate: TdeeEstimate,
     val trendKg: Double,
@@ -63,9 +31,8 @@ data class DashboardSnapshot(
 /**
  * Integration layer between the Room data layer and the domain TDEE engine.
  *
- * All compute functions require that a [UserProfileEntity] exists in the database for the current
- * user (onboarding guarantees this before any of these are called). If no profile is found for
- * [currentUser], they throw [IllegalStateException] with message "No user profile".
+ * All compute functions need a saved profile for the current user (onboarding guarantees it). They
+ * throw [IllegalStateException] "No user profile" without one.
  *
  * @param currentUser  provides the id of the active user; today returns a stable local UUID,
  *   later replaced by a real auth-backed impl without changing this class.
@@ -77,7 +44,6 @@ class TdeeRepository(
     private val weightDao: WeightEntryDao,
     private val foodDao: FoodEntryDao,
     private val targetDao: TargetPeriodDao,
-    private val trendCacheDao: WeightTrendCacheDao,
     private val savedMealDao: SavedMealDao,
     private val currentUser: CurrentUser,
     private val zone: ZoneId = ZoneId.systemDefault(),
@@ -85,138 +51,60 @@ class TdeeRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
-    // -----------------------------------------------------------------------
-    // Internal helpers
-    // -----------------------------------------------------------------------
+    private val savedMealEdits = Mutex()
 
-    /**
-     * Load all data for the current user and build a [KalmanTdeeEngine]. Caller must already be
-     * on a background thread (the suspend DAO calls satisfy this when used with Room's coroutine
-     * dispatcher, but we wrap each public function in withContext(IO) to be explicit).
-     */
-    /** The start instant of the log-day [date], given [dayStartHour]: midnight of [date] in [zone] shifted forward by [dayStartHour] hours. */
-    private fun logDayStart(date: LocalDate, dayStartHour: Int): Instant =
-        date.atStartOfDay(zone).toInstant().plusSeconds(dayStartHour.toLong() * 3600)
+    private val uid: String get() = currentUser.userId()
 
-    // Cohesive slices extracted from this class; the repository stays the single public seam and
-    // delegates to them. They share this class's [logDayStart] helper (no duplication).
-    private val csvExporter = CsvExporter(
-        profileDao, weightDao, foodDao, currentUser, zone, ::logDayStart,
-    )
-    private val chartSeriesBuilder = ChartSeriesBuilder(
-        profileDao, weightDao, foodDao, currentUser, zone, clock, ::logDayStart,
-    )
+    private suspend fun requireProfile(): UserProfileEntity =
+        profileDao.get(uid) ?: throw IllegalStateException("No user profile")
 
-    private suspend fun buildEngine(): Pair<KalmanTdeeEngine, UserProfile> {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
-        val profile = profileEntity.toDomain()
-        val samples = weightDao.getAll(uid).toWeightSamples()
-        val intake = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        return KalmanTdeeEngine(samples, intake, profile, zone) to profile
-    }
+    private suspend fun loadLog(profile: UserProfileEntity) =
+        UserLog(profile.toDomain(), weightDao.getAll(uid), foodDao.getActive(uid), zone)
 
-    /** Estimate + trend weight from a single [buildEngine] call, evaluated at [clock]'s current instant. */
-    private data class EngineSnapshot(
-        val estimate: TdeeEstimate,
-        val trendKg: Double,
-        val profile: UserProfile,
-    )
+    private fun today(profile: UserProfileEntity): LocalDate =
+        logDay(clock.instant(), zone, profile.dayStartHour)
 
-    /**
-     * Builds the engine once and evaluates both [TdeeEstimate] and trend weight at [clock]'s
-     * current instant. Shared by [currentEstimate], [currentTrendKg], [proposedTargets], and
-     * [dashboardSnapshot] so their semantics can't drift apart.
-     */
-    private suspend fun computeEngineSnapshot(): EngineSnapshot {
-        val (engine, profile) = buildEngine()
-        val now = clock.instant()
-        return EngineSnapshot(engine.estimateAt(now), engine.weightTrendAt(now), profile)
-    }
+    /** Now, or noon of the log-day [loggedDate] (12 h after its start) for a backdated entry. */
+    private suspend fun timestampFor(loggedDate: LocalDate?): Instant =
+        if (loggedDate == null) clock.instant()
+        else logDayStart(loggedDate, zone, (profileDao.get(uid)?.dayStartHour ?: 0) + 12)
 
     // -----------------------------------------------------------------------
-    // Public API
+    // Dashboard and check-in (Module 8)
     // -----------------------------------------------------------------------
-
-    /** Returns the current TDEE estimate evaluated at [clock]'s current instant. */
-    suspend fun currentEstimate(): TdeeEstimate = withContext(ioDispatcher) {
-        computeEngineSnapshot().estimate
-    }
-
-    /** Returns the current trend weight in kg evaluated at [clock]'s current instant. */
-    suspend fun currentTrendKg(): Double = withContext(ioDispatcher) {
-        computeEngineSnapshot().trendKg
-    }
-
-    /**
-     * Derives daily calorie/macro targets from the current estimate and profile goal.
-     * Builds the engine once internally to avoid redundant DB reads.
-     */
-    suspend fun proposedTargets(): Targets = withContext(ioDispatcher) {
-        val snapshot = computeEngineSnapshot()
-        TargetCalculator.targets(snapshot.estimate, snapshot.trendKg, snapshot.profile)
-    }
 
     /**
      * The dashboard's one-shot read model: current [TdeeEstimate], trend weight (kg), and the
-     * active [Targets] (latest [TargetPeriodEntity], falling back to the live engine proposal) —
-     * all derived from a single engine build instead of the three separate calls
-     * [currentEstimate]/[currentTrendKg]/[activeTargets] would each perform on their own.
+     * active [Targets]: the latest [TargetPeriodEntity], or the live engine proposal before the
+     * first check-in or manual edit.
      */
     suspend fun dashboardSnapshot(): DashboardSnapshot = withContext(ioDispatcher) {
-        val snapshot = computeEngineSnapshot()
-        val proposed = TargetCalculator.targets(snapshot.estimate, snapshot.trendKg, snapshot.profile)
-        val uid = currentUser.userId()
-        val targets = targetDao.getLatest(uid)?.toTargets() ?: proposed
-        DashboardSnapshot(snapshot.estimate, snapshot.trendKg, targets)
-    }
-
-    // -----------------------------------------------------------------------
-    // Check-in (Module 8): active targets, due check, proposal, commit
-    // -----------------------------------------------------------------------
-
-    /**
-     * The targets the dashboard should display: the most recent [TargetPeriodEntity] for the
-     * current user (latest by `startDate`, tie-broken by `acceptedAt`) mapped to [Targets].
-     *
-     * Falls back to the live [proposedTargets] when the user has no period yet — i.e. before the
-     * first check-in or manual edit exists, the dashboard shows what the engine recommends.
-     */
-    suspend fun activeTargets(): Targets = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        targetDao.getLatest(uid)?.toTargets() ?: proposedTargets()
+        val log = loadLog(requireProfile())
+        val now = clock.instant()
+        DashboardSnapshot(
+            estimate = log.engine.estimateAt(now),
+            trendKg = log.engine.weightTrendAt(now),
+            targets = targetDao.getLatest(uid)?.toTargets() ?: log.targetsAt(now),
+        )
     }
 
     /**
-     * Whether a weekly check-in is due. True when:
-     *   - the user has no target period yet (never checked in), OR
-     *   - the latest period's `startDate` is ≥ 7 days before today's log-day.
-     *
-     * Drives the weekly "check-in due" prompt; the app never acts on this on its own — it only
-     * surfaces the flag for the user to accept.
+     * Whether a weekly check-in is due: the user has no target period yet, or the latest one
+     * started 7 or more days before today's log-day. The app only shows this; it never acts on it.
      */
-    suspend fun checkinDue(): Boolean = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val latest = targetDao.getLatest(uid) ?: return@withContext true
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
-        val today = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-        !latest.startDate.isAfter(today.minusDays(7))
+    suspend fun checkinDue(): Boolean {
+        val latest = targetDao.getLatest(uid) ?: return true
+        return !latest.startDate.isAfter(today(requireProfile()).minusDays(7))
     }
 
     /**
      * Days between today's log-day and the log-day of the most recent weight entry, or null if the
      * user has no weight entries yet. Drives the "weigh-in reminder" dashboard nudge.
      */
-    suspend fun daysSinceLastWeighIn(): Long? = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val latestTimestamp = weightDao.getLatestTimestamp(uid) ?: return@withContext null
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
-        val today = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-        val lastWeighInDay = logDay(latestTimestamp, zone, profileEntity.dayStartHour)
-        ChronoUnit.DAYS.between(lastWeighInDay, today)
+    suspend fun daysSinceLastWeighIn(): Long? {
+        val latest = weightDao.getLatestTimestamp(uid) ?: return null
+        val profile = requireProfile()
+        return ChronoUnit.DAYS.between(logDay(latest, zone, profile.dayStartHour), today(profile))
     }
 
     /**
@@ -229,314 +117,93 @@ class TdeeRepository(
      * `[today-7 .. today-1]`; `trendChangeLb` is trend(today) − trend(today − 7 days) converted to lb.
      */
     suspend fun proposeCheckin(): CheckinProposal = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val (engine, profile) = buildEngine()
+        val log = loadLog(requireProfile())
         val now = clock.instant()
-        val estimate = engine.estimateAt(now)
-        val trendKg = engine.weightTrendAt(now)
-        val proposed = TargetCalculator.targets(estimate, trendKg, profile)
-
-        val today = logDay(now, zone, profile.dayStartHour)
-        val windowEnd = today.minusDays(1)
-        val windowStart = windowEnd.minusDays(6) // 7 inclusive log-days
-
-        val intakeList = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        val completeKcals = intakeList.filter {
-            it.complete && !it.date.isBefore(windowStart) && !it.date.isAfter(windowEnd)
-        }.map { it.kcal }
-        val last7AvgIntakeKcal = if (completeKcals.isEmpty()) null else completeKcals.average()
-
-        // Trend change over the last 7 days (lb): trend now minus trend a week ago, or minus the
-        // trend restart if that is more recent, so the change never spans a tracking gap.
-        val segmentStart = engine.trendSegmentStart(now)
+        val estimate = log.engine.estimateAt(now)
+        val today = log.dayOf(now)
         val weekAgo = today.minusDays(7)
-        val fromDay = if (segmentStart != null && segmentStart.isAfter(weekAgo)) segmentStart else weekAgo
-        val trendChangeKg = engine.weightTrendAt(now) -
-            engine.weightTrendAt(logDayStart(fromDay, profile.dayStartHour))
-        val trendChangeLb = kgToLb(trendChangeKg)
 
-        val current = targetDao.getLatest(uid)?.toTargets()
+        val weekKcals = log.intake
+            .filter { it.complete && !it.date.isBefore(weekAgo) && it.date.isBefore(today) }
+            .map { it.kcal }
+
+        // Trend now minus trend a week ago, or minus the trend restart if that is more recent, so
+        // the change never spans a tracking gap.
+        val fromDay = maxOf(log.engine.trendSegmentStart(now) ?: weekAgo, weekAgo)
+        val trendChangeKg = log.engine.weightTrendAt(now) - log.engine.weightTrendAt(log.startOf(fromDay))
 
         CheckinProposal(
             tdeeKcal = estimate.valueKcal,
             calibrating = estimate.calibrating,
-            last7AvgIntakeKcal = last7AvgIntakeKcal,
-            trendChangeLb = trendChangeLb,
-            currentTargets = current,
-            proposedTargets = proposed,
+            last7AvgIntakeKcal = if (weekKcals.isEmpty()) null else weekKcals.average(),
+            trendChangeLb = kgToLb(trendChangeKg),
+            currentTargets = targetDao.getLatest(uid)?.toTargets(),
+            proposedTargets = log.targetsAt(now),
         )
     }
 
     /**
-     * Writes a NEW active target period for the current user, effective immediately (it becomes
-     * the period [activeTargets] returns and flips [checkinDue] to false).
+     * Writes a new active target period for the current user, effective immediately. Both an
+     * accepted check-in and a manual target edit use this path, and only on an explicit user action.
      *
-     * This is the single write path shared by BOTH check-in flows:
-     *   - "Accept check-in" (weekly or on-demand) passes the proposed targets, and
-     *   - "Manual target edit" passes the user-edited targets.
-     * Both take effect immediately — there is no in-period immutability. The app never calls this
-     * on its own; it only runs in response to an explicit user accept or edit.
-     *
-     * The new period spans `[today, today + 7 days]`, records [tdeeAtCheckinKcal] as the immutable
-     * snapshot of what we believed when targets were set, and stamps `acceptedAt = clock.instant()`.
+     * The period spans `[today, today + 7 days]` and records [tdeeAtCheckinKcal] as the immutable
+     * snapshot of what we believed when targets were set.
      */
-    suspend fun commitTargets(targets: Targets, tdeeAtCheckinKcal: Double) =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val profileEntity = profileDao.get(uid)
-                ?: throw IllegalStateException("No user profile")
-            val today = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-            targetDao.insert(
-                TargetPeriodEntity(
-                    userId = uid,
-                    startDate = today,
-                    endDate = today.plusDays(7),
-                    tdeeAtCheckin = tdeeAtCheckinKcal,
-                    calorieTarget = targets.calorieTargetKcal,
-                    proteinTargetG = targets.proteinG,
-                    fatTargetG = targets.fatG,
-                    carbTargetG = targets.carbG,
-                    acceptedAt = clock.instant(),
-                )
+    suspend fun commitTargets(targets: Targets, tdeeAtCheckinKcal: Double) {
+        val today = today(requireProfile())
+        targetDao.insert(
+            TargetPeriodEntity(
+                userId = uid,
+                startDate = today,
+                endDate = today.plusDays(7),
+                tdeeAtCheckin = tdeeAtCheckinKcal,
+                calorieTarget = targets.calorieTargetKcal,
+                proteinTargetG = targets.proteinG,
+                fatTargetG = targets.fatG,
+                carbTargetG = targets.carbG,
+                acceptedAt = clock.instant(),
             )
-        }
-
-    /**
-     * Projects when [goalKg] is reached at [scenarioIntakeKcal] daily intake.
-     *
-     * @param scenarioIntakeKcal hypothetical daily intake in kcal (caller converts lb→kg before
-     *   passing goalKg if needed — this function expects SI units throughout).
-     * @param goalKg target body weight in kg.
-     */
-    suspend fun project(scenarioIntakeKcal: Double, goalKg: Double): Projection =
-        withContext(ioDispatcher) {
-            val (engine, profile) = buildEngine()
-            val now = clock.instant()
-            val estimate = engine.estimateAt(now)
-            val trendKg = engine.weightTrendAt(now)
-            GoalProjector.project(scenarioIntakeKcal, estimate, trendKg, goalKg, now, zone, profile)
-        }
-
-    /**
-     * Rebuilds [WeightTrendCacheEntity] rows for every log-day from the first aggregated
-     * weight day through the current log-day (inclusive) for the current user.
-     *
-     * Each row stores the trend weight and TDEE estimate that the engine produces
-     * when queried at an instant that maps to that log-day (specifically: midnight of
-     * that date in [zone] shifted forward by [UserProfile.dayStartHour] hours, which
-     * lands exactly at the start of the log-day boundary).
-     *
-     * The engine runs its filter once (O(N)) and each day is a lookup.
-     *
-     * No-op if there are no weight samples.
-     */
-    suspend fun recomputeTrendCache() = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
-        val profile = profileEntity.toDomain()
-        val samples = weightDao.getAll(uid).toWeightSamples()
-        val intake = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-
-        if (samples.isEmpty()) return@withContext
-
-        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
-
-        // Determine iteration range: first measured day through current log-day.
-        val firstDay = samples.minOf { it.t }
-            .minusSeconds(profile.dayStartHour.toLong() * 3600)
-            .atZone(zone)
-            .toLocalDate()
-        val currentDay = clock.instant()
-            .minusSeconds(profile.dayStartHour.toLong() * 3600)
-            .atZone(zone)
-            .toLocalDate()
-
-        val cacheRows = mutableListOf<WeightTrendCacheEntity>()
-        var day = firstDay
-        while (!day.isAfter(currentDay)) {
-            val dayInstant = logDayStart(day, profile.dayStartHour)
-
-            val estimate = engine.estimateAt(dayInstant)
-            val emaKg = engine.weightTrendAt(dayInstant)
-
-            cacheRows.add(
-                WeightTrendCacheEntity(
-                    userId = uid,
-                    date = day,
-                    emaKg = emaKg,
-                    tdeeEstimate = estimate.valueKcal,
-                    tdeeMethod = estimate.method.toDb(),
-                    uncertaintyKcal = estimate.uncertaintyKcal,
-                    calibrating = estimate.calibrating,
-                )
-            )
-            day = day.plusDays(1)
-        }
-        trendCacheDao.upsertAll(cacheRows)
+        )
     }
 
     // -----------------------------------------------------------------------
-    // Routing / onboarding helpers
+    // Profile
     // -----------------------------------------------------------------------
 
     /**
      * Reactive profile query for the current user. Emits `null` when no profile exists (→
-     * onboarding) and the [UserProfileEntity] once one is saved (→ dashboard). Callers observe
-     * this Flow to drive top-level navigation without polling.
+     * onboarding) and the [UserProfileEntity] once one is saved (→ dashboard).
      */
-    fun observeProfile(): Flow<UserProfileEntity?> =
-        profileDao.observeByUserId(currentUser.userId())
+    fun observeProfile(): Flow<UserProfileEntity?> = profileDao.observeByUserId(uid)
 
-    /**
-     * Updates [profile] for the current user without inserting any weight entry.
-     *
-     * Preserves [UserProfileEntity.createdAt] from the existing DB row (falls back to
-     * [clock]'s current instant if no row exists yet) and sets [UserProfileEntity.updatedAt]
-     * to [clock]'s current instant. Call after onboarding from the Edit Profile screen.
-     */
-    suspend fun updateProfile(profile: UserProfileEntity) = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
+    /** Saves [profile] for the current user, keeping the stored [UserProfileEntity.createdAt]. */
+    suspend fun updateProfile(profile: UserProfileEntity) {
         val now = clock.instant()
-        val existing = profileDao.get(uid)
-        val scopedProfile = profile.copy(
-            userId = uid,
-            createdAt = existing?.createdAt ?: now,
-            updatedAt = now,
-        )
-        profileDao.upsert(scopedProfile)
-    }
-
-    /**
-     * Atomically saves [profile] (with `userId` forced to the current user) and inserts a seed
-     * weight entry. Call once during onboarding immediately after the user provides their starting
-     * weight.
-     *
-     * The weight entry uses [WeightSource.MANUAL] and is timestamped at [clock]'s current instant.
-     */
-    suspend fun saveProfileAndSeedWeight(
-        profile: UserProfileEntity,
-        seedWeightKg: Double,
-    ) = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val now = clock.instant()
-        val scopedProfile = profile.copy(userId = uid)
-        profileDao.upsert(scopedProfile)
-        weightDao.insert(
-            WeightEntryEntity(
-                userId = uid,
-                timestamp = now,
-                weightKg = seedWeightKg,
-                source = WeightSource.MANUAL,
-                createdAt = now,
-            )
+        profileDao.upsert(
+            profile.copy(userId = uid, createdAt = profileDao.get(uid)?.createdAt ?: now, updatedAt = now)
         )
     }
 
     /**
-     * Returns the [DailyIntake] whose log-day equals today, or `null` when:
-     * - no profile exists for the current user (no `dayStartHour` available), or
-     * - the user has logged no food entries on today's log-day.
-     *
-     * "Today" is the log-day that contains [clock]'s current instant.
+     * Saves the onboarding [profile] and starting weight for the current user. The weight goes
+     * first: saving the profile opens the dashboard, which must already find the weigh-in.
      */
-    suspend fun todayConsumed(): DailyIntake? = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid) ?: return@withContext null
-        val today = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-        foodDao.getActive(uid)
-            .toDailyIntake(zone, profileEntity.dayStartHour)
-            .firstOrNull { it.date == today }
+    suspend fun saveProfileAndSeedWeight(profile: UserProfileEntity, seedWeightKg: Double) {
+        insertWeight(seedWeightKg, clock.instant())
+        profileDao.upsert(profile.copy(userId = uid))
     }
 
     // -----------------------------------------------------------------------
     // Food logging
     // -----------------------------------------------------------------------
 
-    /**
-     * Inserts a new manual food entry for the current user.
-     *
-     * @param name       display name (also stored as [FoodEntryEntity.rawText]).
-     * @param kcal       energy in kcal.
-     * @param proteinG   protein in grams.
-     * @param fatG       fat in grams.
-     * @param carbG      carbohydrate in grams.
-     * @param grams      serving weight in grams; defaults to 0 when not known.
-     * @param factor     cumulative multiplier vs. the item's native single-serving values,
-     *   stored as [FoodEntryEntity.scaleFactor]; defaults to 1.0 (no scaling).
-     * @param loggedDate when non-null, backdates the entry so its log-day equals this date.
-     *   The timestamp is placed at noon of that day (dayStartHour + 12 hours past midnight in
-     *   [zone]), which guarantees [logDay](timestamp) == [loggedDate] for any dayStartHour 0–23.
-     *   When null, the entry is timestamped at [clock]'s current instant (current behavior).
-     */
-    suspend fun addFood(
-        name: String,
-        kcal: Double,
-        proteinG: Double,
-        fatG: Double,
-        carbG: Double,
-        grams: Double? = null,
+    private suspend fun insertItems(
+        items: List<FoodItem>,
+        timestamp: Instant,
         mealId: String? = null,
-        loggedDate: LocalDate? = null,
-        factor: Double = 1.0,
-    ) = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-        val dayStartHour = profileEntity?.dayStartHour ?: 0
-        val now = clock.instant()
-        val timestamp = if (loggedDate != null) {
-            loggedDate.atStartOfDay(zone).toInstant()
-                .plusSeconds((dayStartHour + 12) * 3600L)
-        } else {
-            now
-        }
-        foodDao.insert(
-            FoodEntryEntity(
-                userId = uid,
-                timestamp = timestamp,
-                rawText = name,
-                name = name,
-                quantity = 1.0,
-                unit = "serving",
-                grams = grams ?: 0.0,
-                kcal = kcal,
-                proteinG = proteinG,
-                fatG = fatG,
-                carbG = carbG,
-                sourceDb = FoodSourceDb.MANUAL,
-                mealId = mealId,
-                scaleFactor = factor,
-                createdAt = now,
-                updatedAt = now,
-            )
-        )
-    }
-
-    /**
-     * Inserts a group of food items under a single shared meal ID. All items get the same
-     * timestamp so they sort together, and can later be deleted as a unit via [softDeleteMeal].
-     *
-     * @param items  the items to insert; an empty list is a no-op.
-     * @param loggedDate  when non-null, backdates entries to that log-day (noon in [zone]).
-     * @return the generated meal ID (a random UUID string).
-     */
-    suspend fun addFoodGroup(
-        items: List<NewFoodItem>,
-        loggedDate: LocalDate? = null,
         mealName: String? = null,
-    ): String = withContext(ioDispatcher) {
-        if (items.isEmpty()) return@withContext UUID.randomUUID().toString()
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-        val dayStartHour = profileEntity?.dayStartHour ?: 0
+    ) {
         val now = clock.instant()
-        val timestamp = if (loggedDate != null) {
-            loggedDate.atStartOfDay(zone).toInstant()
-                .plusSeconds((dayStartHour + 12) * 3600L)
-        } else {
-            now
-        }
-        val mealId = UUID.randomUUID().toString()
         foodDao.insertAll(
             items.map { item ->
                 FoodEntryEntity(
@@ -560,106 +227,45 @@ class TdeeRepository(
                 )
             }
         )
-        mealId
     }
 
-    /**
-     * Appends [items] to an already-logged meal: same [mealId], same `mealName`, and the same
-     * `timestamp` as the meal's existing entries (so appended items land on the meal's original
-     * log-day, not today). If [mealId] has no existing entries for this user, or [items] is empty,
-     * this is a no-op. Returns true if items were actually inserted, false on the no-op paths.
-     */
-    suspend fun addItemsToMeal(mealId: String, items: List<NewFoodItem>): Boolean = withContext(ioDispatcher) {
-        if (items.isEmpty()) return@withContext false
-        val uid = currentUser.userId()
-        val existing = foodDao.getByMeal(uid, mealId)
-        val first = existing.firstOrNull() ?: return@withContext false
-        val now = clock.instant()
-        foodDao.insertAll(
-            items.map { item ->
-                FoodEntryEntity(
-                    userId = uid,
-                    timestamp = first.timestamp,
-                    rawText = item.name,
-                    name = item.name,
-                    quantity = 1.0,
-                    unit = "serving",
-                    grams = item.grams ?: 0.0,
-                    kcal = item.kcal,
-                    proteinG = item.proteinG,
-                    fatG = item.fatG,
-                    carbG = item.carbG,
-                    sourceDb = FoodSourceDb.MANUAL,
-                    mealId = mealId,
-                    mealName = first.mealName,
-                    scaleFactor = item.factor,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            }
-        )
-        true
-    }
+    /** Logs [items] as standalone entries, now or on the log-day [loggedDate]. */
+    suspend fun addFoodItems(items: List<FoodItem>, loggedDate: LocalDate? = null) =
+        insertItems(items, timestampFor(loggedDate))
 
     /**
-     * Inserts [items] as standalone entries (no meal grouping — `mealId`/`mealName` are null on
-     * every row). Shares the same timestamp logic as [addFoodGroup] (all items get one shared
-     * timestamp; [loggedDate] backdates to noon of that log-day when non-null).
-     *
-     * @param items  the items to insert; an empty list is a no-op.
-     * @param loggedDate  when non-null, backdates entries to that log-day (noon in [zone]).
+     * Logs [items] as one meal, now or on the log-day [loggedDate]. The items share a timestamp so
+     * they sort together.
+     * @return the generated meal ID (a random UUID string).
      */
-    suspend fun addFoodItems(
-        items: List<NewFoodItem>,
+    suspend fun addFoodGroup(
+        items: List<FoodItem>,
         loggedDate: LocalDate? = null,
-    ) = withContext(ioDispatcher) {
-        if (items.isEmpty()) return@withContext
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-        val dayStartHour = profileEntity?.dayStartHour ?: 0
-        val now = clock.instant()
-        val timestamp = if (loggedDate != null) {
-            loggedDate.atStartOfDay(zone).toInstant()
-                .plusSeconds((dayStartHour + 12) * 3600L)
-        } else {
-            now
-        }
-        foodDao.insertAll(
-            items.map { item ->
-                FoodEntryEntity(
-                    userId = uid,
-                    timestamp = timestamp,
-                    rawText = item.name,
-                    name = item.name,
-                    quantity = 1.0,
-                    unit = "serving",
-                    grams = item.grams ?: 0.0,
-                    kcal = item.kcal,
-                    proteinG = item.proteinG,
-                    fatG = item.fatG,
-                    carbG = item.carbG,
-                    sourceDb = FoodSourceDb.MANUAL,
-                    mealId = null,
-                    mealName = null,
-                    scaleFactor = item.factor,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            }
-        )
+        mealName: String? = null,
+    ): String {
+        val mealId = UUID.randomUUID().toString()
+        insertItems(items, timestampFor(loggedDate), mealId, mealName)
+        return mealId
+    }
+
+    /**
+     * Appends [items] to an already-logged meal, with the meal's name and timestamp, so they land
+     * on its original log-day and not on today.
+     * @return false when there was nothing to add or the meal no longer has entries.
+     */
+    suspend fun addItemsToMeal(mealId: String, items: List<FoodItem>): Boolean {
+        val first = foodDao.getByMeal(uid, mealId).firstOrNull()
+        if (items.isEmpty() || first == null) return false
+        insertItems(items, first.timestamp, mealId, first.mealName)
+        return true
     }
 
     /** Returns the [FoodEntryEntity] with the given [id], or null if not found. */
-    suspend fun getFoodEntry(id: Long): FoodEntryEntity? = withContext(ioDispatcher) {
-        foodDao.getById(id)
-    }
+    suspend fun getFoodEntry(id: Long): FoodEntryEntity? = foodDao.getById(id)
 
     /**
-     * Updates the editable fields of the food entry with [id]. If no entry with that id exists,
-     * this is a no-op. Preserves [FoodEntryEntity.rawText], [FoodEntryEntity.userId],
-     * [FoodEntryEntity.timestamp], [FoodEntryEntity.createdAt], [FoodEntryEntity.mealId],
-     * and [FoodEntryEntity.deletedAt]; bumps [FoodEntryEntity.updatedAt] to [clock]'s instant.
-     * Persists [scaleFactor] (defaults to 1.0, matching prior behavior when not specified).
+     * Updates the editable fields of the food entry with [id]; a null [grams] keeps the stored
+     * value. No-op if the entry does not exist.
      */
     suspend fun updateFood(
         id: Long,
@@ -670,8 +276,8 @@ class TdeeRepository(
         carbG: Double,
         grams: Double?,
         scaleFactor: Double = 1.0,
-    ) = withContext(ioDispatcher) {
-        val existing = foodDao.getById(id) ?: return@withContext
+    ) {
+        val existing = foodDao.getById(id) ?: return
         foodDao.update(
             existing.copy(
                 name = name,
@@ -686,95 +292,69 @@ class TdeeRepository(
         )
     }
 
-    /**
-     * Renames the food entry with [id]. No-op if the entry doesn't exist.
-     * Only [FoodEntryEntity.name] changes; bumps [FoodEntryEntity.updatedAt].
-     */
-    suspend fun renameFood(id: Long, name: String) = withContext(ioDispatcher) {
-        val existing = foodDao.getById(id) ?: return@withContext
-        foodDao.update(existing.copy(name = name, updatedAt = clock.instant()))
-    }
+    /** Renames the food entry with [id]. No-op if the entry doesn't exist. */
+    suspend fun renameFood(id: Long, name: String) = foodDao.rename(id, name, clock.instant())
+
+    /** Renames the logged meal [mealId]. */
+    suspend fun renameMeal(mealId: String, name: String) =
+        foodDao.renameMeal(uid, mealId, name, clock.instant())
+
+    /** Soft-deletes all food entries belonging to [mealId] for the current user. */
+    suspend fun softDeleteMeal(mealId: String) = foodDao.softDeleteByMeal(uid, mealId, clock.instant())
+
+    /** Soft-deletes the food entry with the given [id]. */
+    suspend fun softDeleteFood(id: Long) = foodDao.softDelete(id, clock.instant())
 
     /**
-     * Renames the meal group [mealId] for the current user by stamping the new
-     * [FoodEntryEntity.mealName] onto every row of the group.
+     * Reactive stream of non-deleted food entries whose log-day equals [date] for the current user;
+     * an empty list while no profile exists.
      */
-    suspend fun renameMeal(mealId: String, name: String) = withContext(ioDispatcher) {
-        foodDao.renameMeal(currentUser.userId(), mealId, name, clock.instant())
-    }
-
-    /**
-     * Soft-deletes all food entries belonging to [mealId] for the current user.
-     */
-    suspend fun softDeleteMeal(mealId: String) = withContext(ioDispatcher) {
-        foodDao.softDeleteByMeal(currentUser.userId(), mealId, clock.instant())
-    }
-
-    /**
-     * Soft-deletes the food entry with the given [id] by setting its [FoodEntryEntity.deletedAt]
-     * to [clock]'s current instant.
-     */
-    suspend fun softDeleteFood(id: Long) = withContext(ioDispatcher) {
-        foodDao.softDelete(id, clock.instant())
-    }
-
-    /**
-     * Reactive stream of today's non-deleted food entries for the current user.
-     *
-     * Room re-emits the list automatically whenever any food_entry row changes (insert or
-     * soft-delete), so collectors on the dashboard stay up-to-date without polling or
-     * re-navigation.
-     *
-     * The today window ([windowStart, windowEnd)) is computed once when this Flow is collected,
-     * using the profile's [UserProfileEntity.dayStartHour] and [clock]'s current instant. This
-     * is acceptable for MVP — no mid-session midnight-rollover handling is performed.
-     *
-     * Emits an empty list when no profile exists for the current user.
-     */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun observeTodayFoodEntries(): Flow<List<FoodEntryEntity>> {
-        val uid = currentUser.userId()
-        return profileDao.observeByUserId(uid).flatMapLatest { profileEntity ->
-            if (profileEntity == null) {
-                emptyFlow()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeFoodEntriesForDate(date: LocalDate): Flow<List<FoodEntryEntity>> =
+        observeProfile().flatMapLatest { profile ->
+            if (profile == null) {
+                flowOf(emptyList())
             } else {
-                val dayStart = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-                val windowStart = logDayStart(dayStart, profileEntity.dayStartHour)
-                val windowEnd = windowStart.plusSeconds(24 * 3600L)
-                foodDao.observeActiveInRange(uid, windowStart, windowEnd)
+                // The next day's start, not start + 24 h: a day with a clock change is 23 or 25 h long.
+                foodDao.observeActiveInRange(
+                    uid,
+                    from = logDayStart(date, zone, profile.dayStartHour),
+                    until = logDayStart(date.plusDays(1), zone, profile.dayStartHour),
+                )
             }
         }
+
+    /** Reactive stream of the non-deleted entries of the logged meal [mealId]. */
+    fun observeMealEntries(mealId: String): Flow<List<FoodEntryEntity>> = foodDao.observeByMeal(uid, mealId)
+
+    /**
+     * Logs a copy of the meal [mealId] on [targetDate] (today when null), scaling every item by
+     * [factor] (1.0 = no change, e.g. 1.5 = "50% more than the estimate").
+     * @return the new mealId.
+     */
+    suspend fun repeatMeal(mealId: String, targetDate: LocalDate? = null, factor: Double = 1.0): String {
+        val entries = foodDao.getByMeal(uid, mealId)
+        return addFoodGroup(entries.map { it.toItem().scaledBy(factor) }, targetDate, entries.firstOrNull()?.mealName)
     }
 
     /**
-     * Returns the current user's non-deleted food entries whose log-day equals today's log-day
-     * (computed using the profile's [UserProfileEntity.dayStartHour] and [clock]'s current instant).
-     *
-     * Returns an empty list when the profile has no entries for today or no profile exists.
+     * Logs a copy of the food entry with [id] as a standalone entry on [targetDate] (today when
+     * null), scaling it by [factor].
      */
-    suspend fun todayFoodEntries(): List<FoodEntryEntity> = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid) ?: return@withContext emptyList()
-        val dayStart = logDay(clock.instant(), zone, profileEntity.dayStartHour)
-        // Log-day window: [dayStart + dayStartHour, dayStart + dayStartHour + 24h)
-        val windowStart = logDayStart(dayStart, profileEntity.dayStartHour)
-        val windowEnd = windowStart.plusSeconds(24 * 3600L)
-        foodDao.getActiveInRange(uid, windowStart, windowEnd)
+    suspend fun repeatEntry(id: Long, targetDate: LocalDate? = null, factor: Double = 1.0) {
+        val entry = foodDao.getById(id) ?: return
+        addFoodItems(listOf(entry.toItem().scaledBy(factor)), targetDate)
     }
 
     /**
-     * Returns the summed macros for today's food entries.
-     * All fields are 0.0 when no entries exist for today.
+     * Scales the logged amounts of every entry in [mealId] by [factor] in place (this is not
+     * [repeatMeal], which creates new entries).
      */
-    suspend fun todayConsumedMacros(): ConsumedMacros = withContext(ioDispatcher) {
-        val entries = todayFoodEntries()
-        ConsumedMacros(
-            kcal = entries.sumOf { it.kcal },
-            proteinG = entries.sumOf { it.proteinG },
-            fatG = entries.sumOf { it.fatG },
-            carbG = entries.sumOf { it.carbG },
-        )
-    }
+    suspend fun scaleMeal(mealId: String, factor: Double) =
+        foodDao.scaleByMeal(uid, mealId, factor, clock.instant())
+
+    /** Scales the logged amounts of the food entry with [id] by [factor] in place. */
+    suspend fun scaleFood(id: Long, factor: Double) = foodDao.scale(id, factor, clock.instant())
 
     // -----------------------------------------------------------------------
     // Saved meals library
@@ -784,121 +364,51 @@ class TdeeRepository(
      * Saves [items] as a named reusable meal for the current user.
      * @return the auto-generated saved meal id.
      */
-    suspend fun saveMeal(name: String, items: List<NewFoodItem>): Long =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            savedMealDao.insert(
-                SavedMealEntity(
-                    userId = uid,
-                    name = name,
-                    items = items.map {
-                        SavedMealItem(
-                            name = it.name, kcal = it.kcal, proteinG = it.proteinG,
-                            fatG = it.fatG, carbG = it.carbG, grams = it.grams,
-                            factor = it.factor,
-                        )
-                    },
-                    createdAt = clock.instant(),
-                )
-            )
-        }
+    suspend fun saveMeal(name: String, items: List<FoodItem>): Long =
+        savedMealDao.insert(SavedMealEntity(userId = uid, name = name, items = items, createdAt = clock.instant()))
 
     /**
-     * Snapshots the active entries in [mealId] and saves them as a named reusable meal.
-     * @return the auto-generated saved meal id, or null if [mealId] has no active entries
-     *   (nothing is saved in that case).
+     * Saves the current entries of the logged meal [mealId] as a named reusable meal.
+     * @return the saved meal id, or null if [mealId] has no active entries (nothing is saved).
      */
     suspend fun saveMealFromGroup(name: String, mealId: String): Long? =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val entries = foodDao.getByMeal(uid, mealId)
-            if (entries.isEmpty()) return@withContext null
-            savedMealDao.insert(
-                SavedMealEntity(
-                    userId = uid,
-                    name = name,
-                    items = entries.map {
-                        SavedMealItem(
-                            name = it.name, kcal = it.kcal, proteinG = it.proteinG,
-                            fatG = it.fatG, carbG = it.carbG,
-                            grams = it.grams.takeIf { g -> g > 0 },
-                            factor = it.scaleFactor,
-                        )
-                    },
-                    createdAt = clock.instant(),
-                )
-            )
-        }
+        foodDao.getByMeal(uid, mealId).ifEmpty { null }?.let { entries -> saveMeal(name, entries.map { it.toItem() }) }
 
     /**
-     * Snapshots the standalone food entry with [entryId] and saves it as a one-item named
-     * reusable meal.
-     * @return the auto-generated saved meal id, or null if [entryId] does not resolve to an
-     *   entry (nothing is saved in that case).
+     * Saves the standalone food entry with [entryId] as a one-item named reusable meal.
+     * @return the saved meal id, or null if [entryId] does not exist (nothing is saved).
      */
     suspend fun saveMealFromEntry(name: String, entryId: Long): Long? =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val entry = foodDao.getById(entryId) ?: return@withContext null
-            savedMealDao.insert(
-                SavedMealEntity(
-                    userId = uid,
-                    name = name,
-                    items = listOf(
-                        SavedMealItem(
-                            name = entry.name, kcal = entry.kcal, proteinG = entry.proteinG,
-                            fatG = entry.fatG, carbG = entry.carbG,
-                            grams = entry.grams.takeIf { g -> g > 0 },
-                            factor = entry.scaleFactor,
-                        )
-                    ),
-                    createdAt = clock.instant(),
-                )
-            )
-        }
+        foodDao.getById(entryId)?.let { saveMeal(name, listOf(it.toItem())) }
 
     /** Reactive stream of saved meals for the current user, newest first. */
-    fun observeSavedMeals(): Flow<List<SavedMealEntity>> =
-        savedMealDao.observeForUser(currentUser.userId())
+    fun observeSavedMeals(): Flow<List<SavedMealEntity>> = savedMealDao.observeForUser(uid)
 
     /** Reactive stream of the saved meal with [id]; null once it is deleted. */
     fun observeSavedMeal(id: Long): Flow<SavedMealEntity?> = savedMealDao.observeById(id)
 
     /**
-     * Replaces the name and items of the saved meal with [id]. No-op if it doesn't exist.
-     * Meals already logged from it are independent copies and do not change.
+     * Applies [change] to the stored saved meal with [id], one edit at a time, so quick successive
+     * edits cannot overwrite each other. No-op if it doesn't exist. Meals already logged from it
+     * are independent copies and do not change.
      */
-    suspend fun updateSavedMeal(id: Long, name: String, items: List<SavedMealItem>) = withContext(ioDispatcher) {
-        val existing = savedMealDao.getById(id) ?: return@withContext
-        savedMealDao.update(existing.copy(name = name, items = items))
-    }
+    suspend fun updateSavedMeal(id: Long, change: (SavedMealEntity) -> SavedMealEntity) =
+        savedMealEdits.withLock {
+            savedMealDao.getById(id)?.let { savedMealDao.update(change(it)) }
+        }
 
     /** Deletes the saved meal with [id]. */
-    suspend fun deleteSavedMeal(id: Long) = withContext(ioDispatcher) {
-        savedMealDao.deleteById(id)
-    }
+    suspend fun deleteSavedMeal(id: Long) = savedMealDao.deleteById(id)
 
     /**
      * Logs the saved meal with [savedMealId] as a new food group on [loggedDate] (today when null),
-     * scaling every item by [factor] (1.0 = no change, e.g. 1.5 = "50% more than the estimate").
+     * scaling every item by [factor].
      * @return the new mealId, or an empty string if the saved meal was not found.
      */
-    suspend fun logSavedMeal(
-        savedMealId: Long,
-        loggedDate: LocalDate? = null,
-        factor: Double = 1.0,
-    ): String =
-        withContext(ioDispatcher) {
-            val meal = savedMealDao.getById(savedMealId) ?: return@withContext ""
-            val items = meal.items.map {
-                NewFoodItem(
-                    name = it.name, kcal = it.kcal, proteinG = it.proteinG,
-                    fatG = it.fatG, carbG = it.carbG, grams = it.grams,
-                    factor = it.factor,
-                )
-            }.scaledBy(factor)
-            addFoodGroup(items, loggedDate, meal.name)
-        }
+    suspend fun logSavedMeal(savedMealId: Long, loggedDate: LocalDate? = null, factor: Double = 1.0): String {
+        val meal = savedMealDao.getById(savedMealId) ?: return ""
+        return addFoodGroup(meal.items.map { it.scaledBy(factor) }, loggedDate, meal.name)
+    }
 
     /**
      * Searches saved meals and previously-logged meals/entries for [query], for use by a
@@ -917,7 +427,6 @@ class TdeeRepository(
      */
     suspend fun searchMeals(query: String, limit: Int = 50): List<MealSearchResult> =
         withContext(ioDispatcher) {
-            val uid = currentUser.userId()
             val q = query.trim()
 
             if (q.isBlank()) {
@@ -956,9 +465,9 @@ class TdeeRepository(
                 val title = rep.mealName ?: "Meal · ${groupRows.size} items"
                 RankedResult(
                     MealSearchResult.LoggedMeal(
-                        mealId = rep.mealId!!,
+                        mealId = rep.mealId,
                         title = title,
-                        items = groupRows.map { it.toSearchItem() },
+                        items = groupRows.map { it.toItem() },
                         lastLogged = rep.timestamp,
                     ),
                     rep.timestamp,
@@ -975,7 +484,7 @@ class TdeeRepository(
                     MealSearchResult.LoggedEntry(
                         entryId = row.id,
                         title = row.name,
-                        items = listOf(row.toSearchItem()),
+                        items = listOf(row.toItem()),
                         lastLogged = row.timestamp,
                     ),
                     row.timestamp,
@@ -1009,200 +518,35 @@ class TdeeRepository(
         is MealSearchResult.LoggedMeal, is MealSearchResult.LoggedEntry -> 1
     }
 
-    private fun SavedMealEntity.toSearchResult(): MealSearchResult.Saved = MealSearchResult.Saved(
-        savedMealId = id,
-        title = name,
-        items = items.map {
-            MealSearchItem(
-                name = it.name, kcal = it.kcal, proteinG = it.proteinG,
-                fatG = it.fatG, carbG = it.carbG, grams = it.grams,
-            )
-        },
-    )
-
-    private fun FoodEntryEntity.toSearchItem(): MealSearchItem = MealSearchItem(
-        name = name, kcal = kcal, proteinG = proteinG, fatG = fatG, carbG = carbG,
-        grams = grams.takeIf { g -> g > 0 },
-    )
+    private fun SavedMealEntity.toSearchResult() =
+        MealSearchResult.Saved(savedMealId = id, title = name, items = items)
 
     /** Escapes `\`, `%`, and `_` (in that order) so [query] is matched as a literal `LIKE` substring. */
     private fun likePattern(q: String): String =
         "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-    /**
-     * Reactive stream of non-deleted food entries whose log-day equals [date] for the current user.
-     *
-     * Room re-emits the list automatically on any food_entry change, so collectors stay
-     * up-to-date without polling. The window is computed using the profile's [dayStartHour].
-     * Emits an empty list when no profile exists for the current user.
-     */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun observeFoodEntriesForDate(date: LocalDate): Flow<List<FoodEntryEntity>> {
-        val uid = currentUser.userId()
-        return profileDao.observeByUserId(uid).flatMapLatest { profileEntity ->
-            if (profileEntity == null) {
-                emptyFlow()
-            } else {
-                val windowStart = logDayStart(date, profileEntity.dayStartHour)
-                val windowEnd = windowStart.plusSeconds(24 * 3600L)
-                foodDao.observeActiveInRange(uid, windowStart, windowEnd)
-            }
-        }
-    }
-
-    /**
-     * Returns the non-deleted food entries whose log-day equals [date] for the current user.
-     */
-    suspend fun foodEntriesForDate(date: LocalDate): List<FoodEntryEntity> =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val profileEntity = profileDao.get(uid) ?: return@withContext emptyList()
-            val windowStart = logDayStart(date, profileEntity.dayStartHour)
-            val windowEnd = windowStart.plusSeconds(24 * 3600L)
-            foodDao.getActiveInRange(uid, windowStart, windowEnd)
-        }
-
-    /**
-     * Re-inserts the entries of [mealId] as a new food group on [targetDate] (today when null),
-     * scaling every item by [factor] (1.0 = no change, e.g. 1.5 = "50% more than the estimate").
-     * @return the new mealId.
-     */
-    suspend fun repeatMeal(mealId: String, targetDate: LocalDate? = null, factor: Double = 1.0): String =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val entries = foodDao.getByMeal(uid, mealId)
-            val sourceMealName = entries.firstOrNull()?.mealName
-            val items = entries.map {
-                NewFoodItem(
-                    name = it.name, kcal = it.kcal, proteinG = it.proteinG,
-                    fatG = it.fatG, carbG = it.carbG,
-                    grams = it.grams.takeIf { g -> g > 0 },
-                    factor = it.scaleFactor,
-                )
-            }.scaledBy(factor)
-            addFoodGroup(items, targetDate, sourceMealName)
-        }
-
-    /**
-     * Re-inserts the food entry with [id] as a standalone entry on [targetDate] (today when null),
-     * scaling it by [factor] (1.0 = no change, e.g. 1.5 = "50% more than the estimate").
-     */
-    suspend fun repeatEntry(id: Long, targetDate: LocalDate? = null, factor: Double = 1.0) =
-        withContext(ioDispatcher) {
-            val entry = foodDao.getById(id) ?: return@withContext
-            val item = NewFoodItem(
-                name = entry.name, kcal = entry.kcal, proteinG = entry.proteinG,
-                fatG = entry.fatG, carbG = entry.carbG,
-                grams = entry.grams.takeIf { it > 0 },
-                factor = entry.scaleFactor,
-            ).scaledBy(factor)
-            addFood(
-                name = item.name,
-                kcal = item.kcal,
-                proteinG = item.proteinG,
-                fatG = item.fatG,
-                carbG = item.carbG,
-                grams = item.grams,
-                mealId = null,
-                loggedDate = targetDate,
-                factor = item.factor,
-            )
-        }
-
-    /**
-     * Returns the non-deleted food entries belonging to [mealId] for the current user.
-     */
-    suspend fun mealEntries(mealId: String): List<FoodEntryEntity> = withContext(ioDispatcher) {
-        foodDao.getByMeal(currentUser.userId(), mealId)
-    }
-
-    /**
-     * Reactive mirror of [mealEntries].
-     */
-    fun observeMealEntries(mealId: String): Flow<List<FoodEntryEntity>> =
-        foodDao.observeByMeal(currentUser.userId(), mealId)
-
-    /**
-     * Scales the already-logged amounts of every entry in [mealId] by [factor] in place (same
-     * ids, timestamps, and meal grouping — this is not [repeatMeal], which creates new entries).
-     * [FoodEntryEntity.grams] uses `0.0` as the "unknown" sentinel, which multiplication preserves.
-     * Empty meal is a no-op.
-     */
-    suspend fun scaleMeal(mealId: String, factor: Double) = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val entries = foodDao.getByMeal(uid, mealId)
-        entries.forEach { entry ->
-            foodDao.update(
-                entry.copy(
-                    kcal = entry.kcal * factor,
-                    proteinG = entry.proteinG * factor,
-                    fatG = entry.fatG * factor,
-                    carbG = entry.carbG * factor,
-                    grams = entry.grams * factor,
-                    updatedAt = clock.instant(),
-                )
-            )
-        }
-    }
-
-    /**
-     * Scales the already-logged amounts of the food entry with [id] by [factor] in place. No-op
-     * if the entry doesn't exist. [FoodEntryEntity.grams] uses `0.0` as the "unknown" sentinel,
-     * which multiplication preserves.
-     */
-    suspend fun scaleFood(id: Long, factor: Double) = withContext(ioDispatcher) {
-        val existing = foodDao.getById(id) ?: return@withContext
-        foodDao.update(
-            existing.copy(
-                kcal = existing.kcal * factor,
-                proteinG = existing.proteinG * factor,
-                fatG = existing.fatG * factor,
-                carbG = existing.carbG * factor,
-                grams = existing.grams * factor,
-                updatedAt = clock.instant(),
-            )
-        )
-    }
-
     // -----------------------------------------------------------------------
     // Weight logging
     // -----------------------------------------------------------------------
 
-    /**
-     * Inserts a new manual weight entry for the current user, converting [weightLb] to kg
-     * (× 0.45359237).
-     *
-     * @param weightLb   body weight in pounds.
-     * @param loggedDate when non-null, backdates the entry so its log-day equals this date.
-     *   The timestamp is placed at noon of that day (dayStartHour + 12 hours past midnight in
-     *   [zone]), which guarantees [logDay](timestamp) == [loggedDate] for any dayStartHour 0–23.
-     *   When null, the entry is timestamped at [clock]'s current instant (current behavior).
-     */
-    suspend fun addWeight(weightLb: Double, loggedDate: LocalDate? = null) =
-        withContext(ioDispatcher) {
-            val uid = currentUser.userId()
-            val profileEntity = profileDao.get(uid)
-            val dayStartHour = profileEntity?.dayStartHour ?: 0
-            val timestamp = if (loggedDate != null) {
-                loggedDate.atStartOfDay(zone).toInstant()
-                    .plusSeconds((dayStartHour + 12) * 3600L)
-            } else {
-                clock.instant()
-            }
-            val createdAt = clock.instant()
-            weightDao.insert(
-                WeightEntryEntity(
-                    userId = uid,
-                    timestamp = timestamp,
-                    weightKg = weightLb * 0.45359237,
-                    source = WeightSource.MANUAL,
-                    createdAt = createdAt,
-                )
+    private suspend fun insertWeight(weightKg: Double, timestamp: Instant) {
+        weightDao.insert(
+            WeightEntryEntity(
+                userId = uid,
+                timestamp = timestamp,
+                weightKg = weightKg,
+                source = WeightSource.MANUAL,
+                createdAt = clock.instant(),
             )
-        }
+        )
+    }
+
+    /** Logs a manual weigh-in of [weightLb] pounds, now or on the log-day [loggedDate]. */
+    suspend fun addWeight(weightLb: Double, loggedDate: LocalDate? = null) =
+        insertWeight(lbToKg(weightLb), timestampFor(loggedDate))
 
     // -----------------------------------------------------------------------
-    // Chart data methods
+    // Charts and export
     // -----------------------------------------------------------------------
 
     /**
@@ -1213,26 +557,35 @@ class TdeeRepository(
      * [DayWeightPoint.emaKg] is the engine trend weight at that day — always present.
      * [DayWeightPoint.inBreak] marks the days of a tracking gap, where the chart draws no trend.
      *
-     * Note: builds a [KalmanTdeeEngine] (one O(N) filter pass) and reads it once per day.
-     *
      * Returns an empty list when no weight samples exist.
      */
-    suspend fun weightSeries(): List<DayWeightPoint> = chartSeriesBuilder.weightSeries()
+    suspend fun weightSeries(): List<DayWeightPoint> =
+        withContext(ioDispatcher) { loadLog(requireProfile()).weightSeries(clock.instant()) }
 
     /**
      * Returns one [DayExpenditurePoint] per log-day from the first weight measurement through today.
      *
      * [DayExpenditurePoint.intakeKcal] is the logged kcal for that day if the day had at least one
      * food entry (complete=true in the engine's DailyIntake), or null otherwise. Never zero-filled.
-     * [DayExpenditurePoint.tdeeKcal] and [calibrating] come from [KalmanTdeeEngine.estimateAt].
+     * [DayExpenditurePoint.tdeeKcal] and [calibrating] come from the engine.
      *
      * Returns an empty list when no weight samples exist.
      */
-    suspend fun expenditureSeries(): List<DayExpenditurePoint> = chartSeriesBuilder.expenditureSeries()
+    suspend fun expenditureSeries(): List<DayExpenditurePoint> =
+        withContext(ioDispatcher) { loadLog(requireProfile()).expenditureSeries(clock.instant()) }
 
-    // -----------------------------------------------------------------------
-    // Export (Module 7)
-    // -----------------------------------------------------------------------
+    /**
+     * Returns a [WeightProjection] when the user has set a goal weight, or null otherwise.
+     *
+     * [WeightProjection.goalPace] projects arrival using the profile's [UserProfile.goalRateKgPerWeek].
+     * [WeightProjection.currentPace] projects arrival using the recent trend slope over a short
+     *   lookback:
+     *   rate = (trend_today − trend_(today − lookback)) / lookback kg/day.
+     *
+     * A flat or adverse current pace produces [Projection.Unreachable] for [currentPace].
+     */
+    suspend fun weightProjection(): WeightProjection? =
+        withContext(ioDispatcher) { loadLog(requireProfile()).weightProjection(clock.instant()) }
 
     /**
      * Builds a CSV data dump for the current user: a header row documenting units,
@@ -1255,7 +608,8 @@ class TdeeRepository(
      *
      * Empty case: header row only when there is no data for the user (or no profile).
      */
-    suspend fun exportCsv(): String = csvExporter.exportCsv()
+    suspend fun exportCsv(): String =
+        withContext(ioDispatcher) { exportCsv(profileDao.get(uid)?.let { loadLog(it) }) }
 
     /**
      * Returns macro and calorie summary for the given [window].
@@ -1269,99 +623,29 @@ class TdeeRepository(
      * and [MacroSummary.completeDays] = 0.
      */
     suspend fun macroSummary(window: ChartWindow): MacroSummary = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
-        val profile = profileEntity.toDomain()
-        val targets = proposedTargets()
-
-        if (window == ChartWindow.TODAY) {
-            val macros = todayConsumedMacros()
-            return@withContext MacroSummary(
-                proteinG = macros.proteinG,
-                fatG = macros.fatG,
-                carbG = macros.carbG,
-                kcal = macros.kcal,
-                completeDays = 1,
-                totalDays = 1,
-                targets = targets,
-            )
+        val log = loadLog(requireProfile())
+        val now = clock.instant()
+        val today = log.dayOf(now)
+        val start = when (window) {
+            ChartWindow.TODAY -> today
+            ChartWindow.M1 -> today.minusMonths(1)
+            ChartWindow.M3 -> today.minusMonths(3)
+            ChartWindow.M6 -> today.minusMonths(6)
+            ChartWindow.Y1 -> today.minusYears(1)
+            ChartWindow.ALL -> log.macrosByDay.keys.minOrNull() ?: today
         }
-
-        val today = logDay(clock.instant(), zone, profile.dayStartHour)
-        val windowStart: LocalDate = when (window) {
-            ChartWindow.M1  -> today.minusMonths(1)
-            ChartWindow.M3  -> today.minusMonths(3)
-            ChartWindow.M6  -> today.minusMonths(6)
-            ChartWindow.Y1  -> today.minusYears(1)
-            ChartWindow.ALL -> {
-                val allEntries = foodDao.getActive(uid)
-                if (allEntries.isEmpty()) today
-                else allEntries.minOf { logDay(it.timestamp, zone, profile.dayStartHour) }
-            }
-            ChartWindow.TODAY -> today // unreachable; handled above
-        }
-
-        val totalDays = (windowStart.until(today, java.time.temporal.ChronoUnit.DAYS) + 1).toInt()
-
-        val intakeList = foodDao.getActive(uid).toDailyIntake(zone, profile.dayStartHour)
-        val completeDaysInWindow = intakeList.filter { di ->
-            di.complete && !di.date.isBefore(windowStart) && !di.date.isAfter(today)
-        }
-
-        if (completeDaysInWindow.isEmpty()) {
-            return@withContext MacroSummary(
-                proteinG = 0.0,
-                fatG = 0.0,
-                carbG = 0.0,
-                kcal = 0.0,
-                completeDays = 0,
-                totalDays = totalDays,
-                targets = targets,
-            )
-        }
-
-        // Per-day averages over complete days only require the food entries for those days.
-        val foodEntries = foodDao.getActive(uid).filter { it.deletedAt == null }
-        val entriesByDay = foodEntries.groupBy { logDay(it.timestamp, zone, profile.dayStartHour) }
-        val windowDates = completeDaysInWindow.map { it.date }.toSet()
-
-        var totalProteinG = 0.0
-        var totalFatG = 0.0
-        var totalCarbG = 0.0
-        var totalKcal = 0.0
-
-        for (date in windowDates) {
-            val dayEntries = entriesByDay[date] ?: continue
-            totalProteinG += dayEntries.sumOf { it.proteinG }
-            totalFatG += dayEntries.sumOf { it.fatG }
-            totalCarbG += dayEntries.sumOf { it.carbG }
-            totalKcal += dayEntries.sumOf { it.kcal }
-        }
-
-        val n = windowDates.size.toDouble()
+        val days = log.macrosByDay.filterKeys { it in start..today }.values
+        val n = days.size.coerceAtLeast(1)
         MacroSummary(
-            proteinG = totalProteinG / n,
-            fatG = totalFatG / n,
-            carbG = totalCarbG / n,
-            kcal = totalKcal / n,
-            completeDays = windowDates.size,
-            totalDays = totalDays,
-            targets = targets,
+            proteinG = days.sumOf { it.proteinG } / n,
+            fatG = days.sumOf { it.fatG } / n,
+            carbG = days.sumOf { it.carbG } / n,
+            kcal = days.sumOf { it.kcal } / n,
+            completeDays = if (window == ChartWindow.TODAY) 1 else days.size,
+            totalDays = (ChronoUnit.DAYS.between(start, today) + 1).toInt(),
+            targets = log.targetsAt(now),
         )
     }
-
-    /**
-     * Returns a [WeightProjection] when the user has set a goal weight, or null otherwise.
-     *
-     * [WeightProjection.goalPace] projects arrival using the profile's [UserProfile.goalRateKgPerWeek].
-     * [WeightProjection.currentPace] projects arrival using the recent trend slope over a short
-     *   lookback:
-     *   rate = (trend_today − trend_(today − lookback)) / lookback kg/day.
-     *
-     * A flat or adverse current pace produces [Projection.Unreachable] for [currentPace].
-     */
-    suspend fun weightProjection(): WeightProjection? = chartSeriesBuilder.weightProjection()
 
     // -----------------------------------------------------------------------
     // Dev / sample-data seeder (for QA and chart development only)
@@ -1384,9 +668,7 @@ class TdeeRepository(
      * Existing data is NOT cleared before seeding — call on a fresh user or wipe manually.
      */
     suspend fun seedSampleData() = withContext(ioDispatcher) {
-        val uid = currentUser.userId()
-        val profileEntity = profileDao.get(uid)
-            ?: throw IllegalStateException("No user profile")
+        val profileEntity = requireProfile()
         // Give the sample profile a goal + loss rate so the prediction overlay is demoable.
         profileDao.upsert(
             profileEntity.copy(
@@ -1395,10 +677,8 @@ class TdeeRepository(
                 updatedAt = clock.instant(),
             )
         )
-        val profile = profileEntity.toDomain()
-
         val rng = Random(seed = 42L)
-        val today = logDay(clock.instant(), zone, profile.dayStartHour)
+        val today = today(profileEntity)
         val totalDays = 60
         val startWeightKg = 90.0
         val dailyTrendKg = -0.05 // ~0.35 kg/week loss
@@ -1454,14 +734,4 @@ class TdeeRepository(
         weightDao.insertAll(weightRows)
         foodDao.insertAll(foodRows)
     }
-}
-
-// ---------------------------------------------------------------------------
-// Domain → DB enum mapping
-// ---------------------------------------------------------------------------
-
-private fun TdeeMethod.toDb(): TdeeMethodDb = when (this) {
-    TdeeMethod.FORMULA -> TdeeMethodDb.FORMULA
-    TdeeMethod.BLEND -> TdeeMethodDb.BLEND
-    TdeeMethod.EMPIRICAL -> TdeeMethodDb.EMPIRICAL
 }

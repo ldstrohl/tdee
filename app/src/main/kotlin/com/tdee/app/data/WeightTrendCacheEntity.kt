@@ -3,9 +3,7 @@ package com.tdee.app.data
 import androidx.room.Entity
 import java.time.LocalDate
 
-/**
- * Composite primary key: (userId, date). Each user has an independent cache timeline.
- */
+/** Unused and always empty. The table stays in the schema only to avoid a Room migration. */
 @Entity(
     tableName = "weight_trend_cache",
     primaryKeys = ["userId", "date"],

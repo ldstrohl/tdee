@@ -29,13 +29,6 @@ interface TargetPeriodDao {
     )
     suspend fun getLatest(userId: String): TargetPeriodEntity?
 
-    @Query("DELETE FROM target_period WHERE id = :id")
-    suspend fun deleteById(id: Long)
-
     @Query("DELETE FROM target_period WHERE userId = :userId")
     suspend fun deleteAll(userId: String)
-
-    /** Delete all rows across all users — for test teardown only. */
-    @Query("DELETE FROM target_period")
-    suspend fun deleteAll()
 }

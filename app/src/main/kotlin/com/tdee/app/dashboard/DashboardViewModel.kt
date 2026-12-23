@@ -1,19 +1,17 @@
 package com.tdee.app.dashboard
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
 import com.tdee.app.data.ConsumedMacros
 import com.tdee.app.data.FoodEntryEntity
 import com.tdee.app.data.TdeeRepository
+import com.tdee.app.data.totalMacros
 import com.tdee.domain.Targets
 import com.tdee.domain.TdeeMethod
 import com.tdee.domain.kgToLb
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,24 +20,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import java.time.LocalDate
 
 // ---------------------------------------------------------------------------
 // UI state
 // ---------------------------------------------------------------------------
-
-/** Snapshot of today's consumed macros derived reactively from [todayFoods]. */
-data class ConsumedTotals(
-    val kcal: Int,
-    val proteinG: Int,
-    val fatG: Int,
-    val carbG: Int,
-) {
-    companion object {
-        val Empty = ConsumedTotals(0, 0, 0, 0)
-    }
-}
 
 sealed interface DashboardUiState {
     data object Loading : DashboardUiState
@@ -54,17 +39,12 @@ sealed interface DashboardUiState {
         val calibrating: Boolean,
         /** Current EMA trend weight in lb (kg × 2.2046226). */
         val trendWeightLb: Double,
-        /** Calorie target for today in kcal. */
-        val calorieTargetKcal: Int,
-        /**
-         * Total calories consumed today derived reactively from todayFoods.
-         * Null when the food list is empty (no entries logged today).
-         */
-        val todayConsumedKcal: Int?,
-        /** Macro targets — protein/fat/carb in grams. */
-        val macroTargets: Targets,
-        /** Consumed macro totals derived reactively from todayFoods. */
-        val consumedTotals: ConsumedTotals,
+        /** Calorie and macro targets. */
+        val targets: Targets,
+        /** Totals of the selected day's food, derived reactively from the food list. */
+        val consumed: ConsumedMacros = emptyList<FoodEntryEntity>().totalMacros(),
+        /** False when nothing is logged on the selected day. */
+        val hasFood: Boolean = false,
         /** True when a weekly check-in is due (no period yet, or latest ≥ 7 days old). */
         val checkinDue: Boolean,
         /** Days since the most recent weigh-in, or null if the user has no weight entries yet. */
@@ -82,8 +62,9 @@ class DashboardViewModel(
     private val clock: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
 
-    // One-shot state for TDEE/targets/trend (not reactive — these require heavy engine compute).
-    private val _loadedBase = MutableStateFlow<LoadedBase?>(null)
+    // Engine-derived state, loaded once per [reload] because it is heavy to compute.
+    private val _base = MutableStateFlow<DashboardUiState>(DashboardUiState.Loading)
+    private var loadJob: Job? = null
 
     /**
      * Transient result of the most recent save-meal action, for a one-shot Toast (mirrors the
@@ -95,9 +76,6 @@ class DashboardViewModel(
 
     /** Dismisses the current save-meal message so it isn't shown again on recomposition. */
     fun clearSaveMealMessage() { _saveMealMessage.value = null }
-
-    /** Error message from the most recent failed [load], cleared at the start of each attempt. */
-    private val _loadError = MutableStateFlow<String?>(null)
 
     /** The current date ceiling; used to clamp future navigation. */
     private fun today(): LocalDate = clock()
@@ -120,24 +98,10 @@ class DashboardViewModel(
      * Whenever dayFoods emits a new list, consumed totals are re-derived and the state
      * is updated automatically — no polling or re-navigation needed.
      */
-    val state: StateFlow<DashboardUiState> = combine(_loadedBase, dayFoods, _loadError) { base, foods, error ->
-        if (base == null) {
-            if (error != null) DashboardUiState.Error(error) else DashboardUiState.Loading
-        } else {
-            val consumed = foods.toConsumedTotals()
-            DashboardUiState.Loaded(
-                tdeeKcal = base.tdeeKcal,
-                tdeeMethod = base.tdeeMethod,
-                calibrating = base.calibrating,
-                trendWeightLb = base.trendWeightLb,
-                calorieTargetKcal = base.calorieTargetKcal,
-                todayConsumedKcal = if (foods.isEmpty()) null else consumed.kcal,
-                macroTargets = base.macroTargets,
-                consumedTotals = consumed,
-                checkinDue = base.checkinDue,
-                daysSinceLastWeighIn = base.daysSinceLastWeighIn,
-            )
-        }
+    val state: StateFlow<DashboardUiState> = combine(_base, dayFoods) { base, foods ->
+        if (base is DashboardUiState.Loaded) {
+            base.copy(consumed = foods.totalMacros(), hasFood = foods.isNotEmpty())
+        } else base
     }.stateIn(viewModelScope, SharingStarted.Eagerly, DashboardUiState.Loading)
 
     init {
@@ -159,25 +123,14 @@ class DashboardViewModel(
         viewModelScope.launch { repo.softDeleteMeal(mealId) }
     }
 
-    fun saveMealFromGroup(mealId: String, name: String) {
-        viewModelScope.launch {
-            val id = repo.saveMealFromGroup(name, mealId)
-            _saveMealMessage.value = if (id != null) {
-                "Saved \"$name\""
-            } else {
-                "Couldn't save — that entry no longer exists."
-            }
-        }
-    }
+    fun saveMealFromGroup(mealId: String, name: String) = saveMeal(name) { repo.saveMealFromGroup(name, mealId) }
 
-    fun saveMealFromEntry(entryId: Long, name: String) {
+    fun saveMealFromEntry(entryId: Long, name: String) = saveMeal(name) { repo.saveMealFromEntry(name, entryId) }
+
+    private fun saveMeal(name: String, save: suspend () -> Long?) {
         viewModelScope.launch {
-            val id = repo.saveMealFromEntry(name, entryId)
-            _saveMealMessage.value = if (id != null) {
-                "Saved \"$name\""
-            } else {
-                "Couldn't save — that entry no longer exists."
-            }
+            _saveMealMessage.value =
+                if (save() != null) "Saved \"$name\"" else "Couldn't save — that entry no longer exists."
         }
     }
 
@@ -212,74 +165,27 @@ class DashboardViewModel(
     /** Resets [selectedDate] to today. */
     fun goToToday() { selectedDate.value = today() }
 
+    /** Restarts the load, so an older one cannot finish last and show old values. */
     private fun load() {
-        _loadError.value = null
-        viewModelScope.launch {
-            try {
-                // supervisorScope: if one fetch fails, it must not cancel the sibling fetches
-                // before their own (possible) failures are consumed below.
-                val (snapshot, checkinDue, daysSinceLastWeighIn) = supervisorScope {
-                    val snapshotDeferred = async { repo.dashboardSnapshot() }
-                    val checkinDueDeferred = async { repo.checkinDue() }
-                    val daysSinceLastWeighInDeferred = async { repo.daysSinceLastWeighIn() }
-
-                    Triple(
-                        snapshotDeferred.await(),
-                        checkinDueDeferred.await(),
-                        daysSinceLastWeighInDeferred.await(),
-                    )
-                }
-
-                _loadedBase.value = LoadedBase(
+        loadJob?.cancel()
+        if (_base.value is DashboardUiState.Error) _base.value = DashboardUiState.Loading
+        loadJob = viewModelScope.launch {
+            _base.value = try {
+                val snapshot = repo.dashboardSnapshot()
+                DashboardUiState.Loaded(
                     tdeeKcal = snapshot.estimate.valueKcal.toInt(),
                     tdeeMethod = snapshot.estimate.method,
                     calibrating = snapshot.estimate.calibrating,
                     trendWeightLb = kgToLb(snapshot.trendKg),
-                    calorieTargetKcal = snapshot.targets.calorieTargetKcal.toInt(),
-                    macroTargets = snapshot.targets,
-                    checkinDue = checkinDue,
-                    daysSinceLastWeighIn = daysSinceLastWeighIn,
+                    targets = snapshot.targets,
+                    checkinDue = repo.checkinDue(),
+                    daysSinceLastWeighIn = repo.daysSinceLastWeighIn(),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _loadedBase.value = null
-                _loadError.value = e.message ?: "Failed to load"
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Factory
-    // -----------------------------------------------------------------------
-
-    companion object {
-        val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                DashboardViewModel(app.container.repository)
+                DashboardUiState.Error(e.message ?: "Failed to load")
             }
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Intermediate holder for one-shot TDEE/targets data (no food-derived fields). */
-private data class LoadedBase(
-    val tdeeKcal: Int,
-    val tdeeMethod: TdeeMethod,
-    val calibrating: Boolean,
-    val trendWeightLb: Double,
-    val calorieTargetKcal: Int,
-    val macroTargets: Targets,
-    val checkinDue: Boolean,
-    val daysSinceLastWeighIn: Long?,
-)
-
-private fun List<FoodEntryEntity>.toConsumedTotals() = ConsumedTotals(
-    kcal = sumOf { it.kcal }.toInt(),
-    proteinG = sumOf { it.proteinG }.toInt(),
-    fatG = sumOf { it.fatG }.toInt(),
-    carbG = sumOf { it.carbG }.toInt(),
-)

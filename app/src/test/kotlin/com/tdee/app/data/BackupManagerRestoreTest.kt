@@ -45,7 +45,6 @@ class BackupManagerRestoreTest {
     private lateinit var foodDao: FoodEntryDao
     private lateinit var targetDao: TargetPeriodDao
     private lateinit var savedMealDao: SavedMealDao
-    private lateinit var trendCacheDao: WeightTrendCacheDao
     private lateinit var themeStore: ThemeStore
     private lateinit var snapshotDir: File
 
@@ -77,7 +76,6 @@ class BackupManagerRestoreTest {
         foodDao = db.foodEntryDao()
         targetDao = db.targetPeriodDao()
         savedMealDao = db.savedMealDao()
-        trendCacheDao = db.weightTrendCacheDao()
         themeStore = ThemeStore(RuntimeEnvironment.getApplication())
         snapshotDir = tmp.newFolder("snap")
     }
@@ -99,7 +97,6 @@ class BackupManagerRestoreTest {
         foodDao = foodDaoOverride,
         targetDao = targetDao,
         savedMealDao = savedMealDao,
-        trendCacheDao = trendCacheDao,
         currentUser = currentUser,
         themeStore = themeStore,
         snapshotDir = dir,
@@ -133,13 +130,13 @@ class BackupManagerRestoreTest {
 
         savedMealDao.insertAll(
             listOf(
-                makeSavedMeal("A", "Simple", listOf(SavedMealItem("Egg", 70.0, 6.0, 5.0, 1.0, 50.0))),
+                makeSavedMeal("A", "Simple", listOf(FoodItem("Egg", 70.0, 6.0, 5.0, 1.0, 50.0))),
                 makeSavedMeal(
                     "A",
                     "Combo",
                     listOf(
-                        SavedMealItem("Toast", 120.0, 4.0, 2.0, 20.0, 40.0),
-                        SavedMealItem("Butter", 100.0, 0.0, 11.0, 0.0, 14.0),
+                        FoodItem("Toast", 120.0, 4.0, 2.0, 20.0, 40.0),
+                        FoodItem("Butter", 100.0, 0.0, 11.0, 0.0, 14.0),
                     ),
                 ),
             ),
@@ -150,10 +147,10 @@ class BackupManagerRestoreTest {
         val backupJson = bmA.backup()
 
         // Wipe everything (simulates a fresh device) and switch to user B.
-        profileDao.deleteAll()
-        weightDao.deleteAll()
-        foodDao.deleteAll()
-        targetDao.deleteAll()
+        profileDao.delete("A")
+        weightDao.deleteAll("A")
+        foodDao.deleteAll("A")
+        targetDao.deleteAll("A")
         savedMealDao.deleteAll("A")
         themeStore.set(ThemePreference.LIGHT)
         user.id = "B"
@@ -194,8 +191,8 @@ class BackupManagerRestoreTest {
         val combo = savedMeals.first { it.name == "Combo" }
         assertEquals(
             listOf(
-                SavedMealItem("Toast", 120.0, 4.0, 2.0, 20.0, 40.0),
-                SavedMealItem("Butter", 100.0, 0.0, 11.0, 0.0, 14.0),
+                FoodItem("Toast", 120.0, 4.0, 2.0, 20.0, 40.0),
+                FoodItem("Butter", 100.0, 0.0, 11.0, 0.0, 14.0),
             ),
             combo.items,
         )
@@ -215,7 +212,7 @@ class BackupManagerRestoreTest {
         weightDao.insertAll((1..8).map { makeWeight("B", ts = "2025-0${(it % 9) + 1}-01T00:00:00Z") })
         foodDao.insertAll((1..6).map { makeFood("B", ts = "2025-01-0${(it % 9) + 1}T00:00:00Z", name = "Old $it") })
         targetDao.insertAll((1..2).map { makeTarget("B", LocalDate.of(2025, 1, it)) })
-        savedMealDao.insertAll((1..2).map { makeSavedMeal("B", "OldMeal$it", listOf(SavedMealItem("X", 1.0, 1.0, 1.0, 1.0, 1.0))) })
+        savedMealDao.insertAll((1..2).map { makeSavedMeal("B", "OldMeal$it", listOf(FoodItem("X", 1.0, 1.0, 1.0, 1.0, 1.0))) })
 
         val other = MutableCurrentUser("Z")
         weightDao.insertAll(listOf(makeWeight("Z")))
@@ -233,7 +230,7 @@ class BackupManagerRestoreTest {
                 weights = listOf(makeWeight("elsewhere", ts = "2026-06-01T00:00:00Z")),
                 foods = listOf(makeFood("elsewhere", ts = "2026-06-01T00:00:00Z", name = "Fresh")),
                 targets = emptyList(),
-                savedMeals = listOf(makeSavedMeal("elsewhere", "OnlyMeal", listOf(SavedMealItem("Y", 2.0, 2.0, 2.0, 2.0, 2.0)))),
+                savedMeals = listOf(makeSavedMeal("elsewhere", "OnlyMeal", listOf(FoodItem("Y", 2.0, 2.0, 2.0, 2.0, 2.0)))),
             ),
             appVersionCode = 1,
         )
@@ -267,7 +264,7 @@ class BackupManagerRestoreTest {
         weightDao.insertAll(listOf(makeWeight("C")))
         foodDao.insertAll(listOf(makeFood("C", name = "C's food")))
         targetDao.insertAll(listOf(makeTarget("C", LocalDate.of(2026, 1, 1))))
-        savedMealDao.insertAll(listOf(makeSavedMeal("C", "C's meal", listOf(SavedMealItem("Z", 1.0, 1.0, 1.0, 1.0, 1.0)))))
+        savedMealDao.insertAll(listOf(makeSavedMeal("C", "C's meal", listOf(FoodItem("Z", 1.0, 1.0, 1.0, 1.0, 1.0)))))
 
         val bmC = manager(userC)
         val beforeJson = bmC.backup()
@@ -431,31 +428,6 @@ class BackupManagerRestoreTest {
         val afterJson = readOnlyManager.backup()
         assertEquals(beforeJson, afterJson)
         assertEquals(1, weightDao.getAll("B").size)
-    }
-
-    // -----------------------------------------------------------------------
-    // 7. Trend cache invalidated
-    // -----------------------------------------------------------------------
-
-    @Test
-    fun `restore clears the derived weight trend cache and never repopulates it`() = runTest {
-        val user = MutableCurrentUser("B")
-        trendCacheDao.upsertAll(
-            listOf(
-                WeightTrendCacheEntity("B", LocalDate.of(2026, 1, 1), 80.0, 2500.0, TdeeMethodDb.EMPIRICAL, 100.0, false),
-                WeightTrendCacheEntity("B", LocalDate.of(2026, 1, 2), 80.1, 2500.0, TdeeMethodDb.EMPIRICAL, 100.0, false),
-            ),
-        )
-        assertEquals(2, trendCacheDao.getAll("B").size)
-
-        val bm = manager(user)
-        val emptyBackup = BackupCodec.encode(
-            BackupData("B", fixedNow.toEpochMilli(), null, null, emptyList(), emptyList(), emptyList(), emptyList()),
-            appVersionCode = 1,
-        )
-        bm.restore(emptyBackup)
-
-        assertEquals(0, trendCacheDao.getAll("B").size)
     }
 
     // -----------------------------------------------------------------------
@@ -626,6 +598,6 @@ class BackupManagerRestoreTest {
         acceptedAt = fixedNow,
     )
 
-    private fun makeSavedMeal(userId: String, name: String, items: List<SavedMealItem>): SavedMealEntity =
+    private fun makeSavedMeal(userId: String, name: String, items: List<FoodItem>): SavedMealEntity =
         SavedMealEntity(userId = userId, name = name, items = items, createdAt = fixedNow)
 }

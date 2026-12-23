@@ -25,7 +25,6 @@ import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.TargetPeriodDao
 import com.tdee.app.data.UserProfileDao
 import com.tdee.app.data.WeightEntryDao
-import com.tdee.app.data.WeightTrendCacheDao
 import com.tdee.app.ui.theme.ThemeStore
 import okhttp3.OkHttpClient
 import java.io.File
@@ -50,7 +49,6 @@ class AppContainer(context: Context) {
     val weightDao: WeightEntryDao by lazy { database.weightEntryDao() }
     val foodDao: FoodEntryDao by lazy { database.foodEntryDao() }
     val targetPeriodDao: TargetPeriodDao by lazy { database.targetPeriodDao() }
-    val trendCacheDao: WeightTrendCacheDao by lazy { database.weightTrendCacheDao() }
     val savedMealDao: SavedMealDao by lazy { database.savedMealDao() }
 
     val currentUser: SharedPreferencesCurrentUser by lazy {
@@ -112,7 +110,6 @@ class AppContainer(context: Context) {
             weightDao = weightDao,
             foodDao = foodDao,
             targetDao = targetPeriodDao,
-            trendCacheDao = trendCacheDao,
             savedMealDao = savedMealDao,
             currentUser = currentUser,
         )
@@ -139,7 +136,6 @@ class AppContainer(context: Context) {
             foodDao = foodDao,
             targetDao = targetPeriodDao,
             savedMealDao = savedMealDao,
-            trendCacheDao = trendCacheDao,
             currentUser = currentUser,
             themeStore = themeStore,
             snapshotDir = File(appContext.filesDir, "backup"),

@@ -1,15 +1,13 @@
 package com.tdee.app.savedmeals
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
-import com.tdee.app.dashboard.formatFactor
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.SavedMealEntity
-import com.tdee.app.data.SavedMealItem
 import com.tdee.app.data.TdeeRepository
+import com.tdee.app.data.scaledBy
+import com.tdee.app.ui.formatFactor
+import com.tdee.app.ui.toAmountOrNull
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -31,9 +29,9 @@ class EditSavedMealViewModel(
         if (name.isNotBlank()) update { it.copy(name = name.trim()) }
     }
 
-    fun addItem(item: SavedMealItem) = updateItems { it + item }
+    fun addItem(item: FoodItem) = updateItems { it + item }
 
-    fun replaceItem(index: Int, item: SavedMealItem) =
+    fun replaceItem(index: Int, item: FoodItem) =
         updateItems { items -> items.mapIndexed { i, old -> if (i == index) item else old } }
 
     fun scaleItem(index: Int, factor: Double) =
@@ -43,32 +41,13 @@ class EditSavedMealViewModel(
     fun removeItem(index: Int) =
         updateItems { items -> if (items.size > 1) items.filterIndexed { i, _ -> i != index } else items }
 
-    private fun updateItems(change: (List<SavedMealItem>) -> List<SavedMealItem>) =
+    private fun updateItems(change: (List<FoodItem>) -> List<FoodItem>) =
         update { it.copy(items = change(it.items)) }
 
     private fun update(change: (SavedMealEntity) -> SavedMealEntity) {
-        val changed = change(meal.value ?: return)
-        viewModelScope.launch { repo.updateSavedMeal(savedMealId, changed.name, changed.items) }
-    }
-
-    companion object {
-        fun factory(savedMealId: Long): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                EditSavedMealViewModel(app.container.repository, savedMealId)
-            }
-        }
+        viewModelScope.launch { repo.updateSavedMeal(savedMealId, change) }
     }
 }
-
-private fun SavedMealItem.scaledBy(f: Double) = copy(
-    kcal = kcal * f,
-    proteinG = proteinG * f,
-    fatG = fatG * f,
-    carbG = carbG * f,
-    grams = grams?.let { it * f },
-    factor = factor * f,
-)
 
 /** Text fields of the item dialog. Blank macros mean 0; a blank serving means unknown. */
 data class SavedMealItemForm(
@@ -80,7 +59,7 @@ data class SavedMealItemForm(
     val grams: String = "",
     private val factor: Double = 1.0,
 ) {
-    constructor(item: SavedMealItem) : this(
+    constructor(item: FoodItem) : this(
         name = item.name,
         kcal = formatFactor(item.kcal),
         proteinG = formatFactor(item.proteinG),
@@ -91,17 +70,15 @@ data class SavedMealItemForm(
     )
 
     /** The item these fields describe, or null while any of them is invalid. */
-    fun toItem(): SavedMealItem? {
-        return SavedMealItem(
+    fun toItem(): FoodItem? {
+        return FoodItem(
             name = name.trim().ifEmpty { return null },
-            kcal = amount(kcal) ?: return null,
-            proteinG = amount(proteinG.ifBlank { "0" }) ?: return null,
-            fatG = amount(fatG.ifBlank { "0" }) ?: return null,
-            carbG = amount(carbG.ifBlank { "0" }) ?: return null,
-            grams = if (grams.isBlank()) null else amount(grams) ?: return null,
+            kcal = kcal.toAmountOrNull() ?: return null,
+            proteinG = proteinG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            fatG = fatG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            carbG = carbG.ifBlank { "0" }.toAmountOrNull() ?: return null,
+            grams = if (grams.isBlank()) null else grams.toAmountOrNull() ?: return null,
             factor = factor,
         )
     }
-
-    private fun amount(text: String): Double? = text.toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() }
 }

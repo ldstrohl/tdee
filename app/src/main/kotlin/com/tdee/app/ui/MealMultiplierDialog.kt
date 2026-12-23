@@ -3,11 +3,9 @@ package com.tdee.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,7 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 private val PRESET_FACTORS = listOf(0.5, 1.0, 1.5, 2.0)
@@ -37,9 +35,8 @@ fun MealMultiplierDialog(
     contextText: String? = null,
     confirmLabel: String = "Log",
 ) {
-    var text by remember { mutableStateOf(presetLabel(initialFactor)) }
-    val factor = text.toDoubleOrNull()
-    val isValid = factor != null && factor > 0
+    var text by remember { mutableStateOf(formatFactor(initialFactor)) }
+    val factor = text.toPositiveOrNull()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -51,7 +48,7 @@ fun MealMultiplierDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PRESET_FACTORS.forEach { preset ->
-                        val label = presetLabel(preset)
+                        val label = formatFactor(preset)
                         FilterChip(
                             selected = text == label,
                             onClick = { text = label },
@@ -59,28 +56,14 @@ fun MealMultiplierDialog(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text("Multiplier") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    isError = !isValid,
-                )
+                NumberField("Multiplier", text, { text = it }, Modifier, isError = factor == null)
             }
         },
         confirmButton = {
-            TextButton(onClick = { factor?.let(onConfirm) }, enabled = isValid) { Text(confirmLabel) }
+            TextButton(onClick = { factor?.let(onConfirm) }, enabled = factor != null) { Text(confirmLabel) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
-}
-
-/** Formats a factor for display, rounding to 2dp to absorb floating-point compounding error
- * (e.g. 1.1 * 1.3 -> 1.4300000000000002) and trimming trailing zeros (2.0 -> "2", 1.5 -> "1.5"). */
-private fun presetLabel(v: Double): String {
-    val rounded = Math.round(v * 100) / 100.0
-    return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
 }

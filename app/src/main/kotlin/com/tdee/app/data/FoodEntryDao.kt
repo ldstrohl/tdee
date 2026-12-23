@@ -11,9 +11,6 @@ import java.time.Instant
 @Dao
 interface FoodEntryDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(entry: FoodEntryEntity): Long
-
     /** Batch insert; Room runs the whole list in a single transaction. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(entries: List<FoodEntryEntity>): List<Long>
@@ -29,26 +26,7 @@ interface FoodEntryDao {
     @Query("SELECT * FROM food_entry WHERE userId = :userId AND deletedAt IS NULL ORDER BY timestamp ASC")
     suspend fun getActive(userId: String): List<FoodEntryEntity>
 
-    /**
-     * Non-deleted entries for the user whose timestamp falls in [from, until).
-     * Used by [TdeeRepository.todayFoodEntries] to limit the scan to the current log-day window.
-     */
-    @Query(
-        "SELECT * FROM food_entry " +
-        "WHERE userId = :userId AND deletedAt IS NULL " +
-        "AND timestamp >= :from AND timestamp < :until " +
-        "ORDER BY timestamp ASC"
-    )
-    suspend fun getActiveInRange(userId: String, from: Instant, until: Instant): List<FoodEntryEntity>
-
-    /**
-     * Reactive (Flow) variant of [getActiveInRange]. Room re-emits whenever any food_entry row
-     * changes, so callers automatically see adds and soft-deletes without polling.
-     *
-     * The [from]/[until] window is computed at collection time by the caller — see
-     * [TdeeRepository.observeTodayFoodEntries] for the exact boundary logic. This is
-     * acceptable for MVP; no mid-session midnight-rollover handling is performed.
-     */
+    /** Reactive non-deleted entries for the user whose timestamp falls in [from, until). */
     @Query(
         "SELECT * FROM food_entry " +
         "WHERE userId = :userId AND deletedAt IS NULL " +
@@ -75,15 +53,26 @@ interface FoodEntryDao {
     )
     suspend fun renameMeal(userId: String, mealId: String, name: String, updatedAt: Instant)
 
-    @Query("DELETE FROM food_entry WHERE id = :id")
-    suspend fun hardDeleteById(id: Long)
+    @Query("UPDATE food_entry SET name = :name, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun rename(id: Long, name: String, updatedAt: Instant)
+
+    /** Scale the logged amounts of one entry in place. */
+    @Query(
+        "UPDATE food_entry SET kcal = kcal * :factor, proteinG = proteinG * :factor, fatG = fatG * :factor, " +
+        "carbG = carbG * :factor, grams = grams * :factor, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun scale(id: Long, factor: Double, updatedAt: Instant)
+
+    /** Scale the logged amounts of every non-deleted entry of a meal group in place. */
+    @Query(
+        "UPDATE food_entry SET kcal = kcal * :factor, proteinG = proteinG * :factor, fatG = fatG * :factor, " +
+        "carbG = carbG * :factor, grams = grams * :factor, updatedAt = :updatedAt " +
+        "WHERE userId = :userId AND mealId = :mealId AND deletedAt IS NULL"
+    )
+    suspend fun scaleByMeal(userId: String, mealId: String, factor: Double, updatedAt: Instant)
 
     @Query("DELETE FROM food_entry WHERE userId = :userId")
     suspend fun deleteAll(userId: String)
-
-    /** Delete all rows across all users — for test teardown only. */
-    @Query("DELETE FROM food_entry")
-    suspend fun deleteAll()
 
     /** Non-deleted entries belonging to the given meal group for this user. */
     @Query(

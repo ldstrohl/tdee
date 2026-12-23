@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.tdee.app.TdeeApplication
 import com.tdee.app.data.HealthConnectSyncManager
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -42,6 +43,8 @@ class HealthConnectSyncWorker(
             try {
                 syncManager.sync(fullHistory = false)
                 Result.success()
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 Result.retry()
             }

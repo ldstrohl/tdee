@@ -27,6 +27,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tdee.app.data.ChartWindow
 import com.tdee.app.data.MacroSummary
 import com.tdee.app.ui.theme.ChartColors
 import com.tdee.app.ui.theme.LocalChartColors
@@ -38,8 +39,8 @@ import com.tdee.app.ui.theme.LocalChartColors
 @Composable
 internal fun MacroDonutSection(
     summary: MacroSummary?,
-    selectedWindow: MacroWindow,
-    onWindowSelected: (MacroWindow) -> Unit,
+    selectedWindow: ChartWindow,
+    onWindowSelected: (ChartWindow) -> Unit,
     showTitle: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -47,19 +48,7 @@ internal fun MacroDonutSection(
             Text("Macros", style = MaterialTheme.typography.titleMedium)
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            MacroWindow.values().forEach { window ->
-                Pill(
-                    label = window.label,
-                    active = window == selectedWindow,
-                    onClick = { onWindowSelected(window) },
-                )
-            }
-        }
+        PillRow(ChartWindow.entries, selectedWindow, { it.label }, onWindowSelected)
 
         if (summary == null) {
             Box(
@@ -80,7 +69,7 @@ internal fun MacroDonutSection(
             val textMeasurer = rememberTextMeasurer()
 
             // Caption: "Today" for TODAY window; "avg/day · N of M days logged" otherwise
-            val caption = if (selectedWindow == MacroWindow.TODAY) {
+            val caption = if (selectedWindow == ChartWindow.TODAY) {
                 "Today"
             } else {
                 "avg/day · ${summary.completeDays} of ${summary.totalDays} days logged"
@@ -100,7 +89,7 @@ internal fun MacroDonutSection(
                     ) {
                         drawDonut(
                             summary = summary,
-                            isToday = selectedWindow == MacroWindow.TODAY,
+                            isToday = selectedWindow == ChartWindow.TODAY,
                             colors = chartColors,
                             textMeasurer = textMeasurer,
                         )
@@ -209,8 +198,6 @@ private fun DrawScope.drawDonut(
     val carbKcal = summary.carbG * 4.0
     val total = (proteinKcal + fatKcal + carbKcal).coerceAtLeast(1.0)
     val cal = (summary.kcal).toInt()
-
-    val circumference = 2f * Math.PI.toFloat() * r
 
     // Background ring (light color)
     drawCircle(

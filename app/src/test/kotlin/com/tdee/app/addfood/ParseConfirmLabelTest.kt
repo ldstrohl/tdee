@@ -1,6 +1,8 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 import androidx.room.Room
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.TdeeRepository
@@ -30,6 +32,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
@@ -122,7 +125,6 @@ class ParseConfirmLabelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -145,16 +147,13 @@ class ParseConfirmLabelTest {
     // Fixtures
     // -----------------------------------------------------------------------
 
-    private val labelItem = ParsedFoodItem(
+    private val labelItem = FoodItem(
         name = "Protein Bar",
-        displayQuantity = 1.0,
-        unit = "bar",
         grams = 60.0,
         kcal = 210.0,
         proteinG = 20.0,
         fatG = 7.0,
         carbG = 18.0,
-        needsConfirmation = true,
     )
 
     private suspend fun awaitParse() {
@@ -268,7 +267,7 @@ class ParseConfirmLabelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertEquals(420.0, entries[0].kcal, 0.001)
     }

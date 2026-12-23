@@ -1,15 +1,19 @@
 package com.tdee.app.addfood
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.tdee.app.TdeeApplication
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.TdeeRepository
+import com.tdee.app.data.scaledBy
+import com.tdee.app.data.toItem
+import com.tdee.app.ui.SaveOnce
+import com.tdee.app.ui.formatFactor
+import com.tdee.app.ui.toAmountOrNull
+import com.tdee.app.ui.toPositiveOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -23,24 +27,14 @@ data class EditFoodEntryState(
     /** Editable ABSOLUTE multiplier vs. the item's native serving (displayed macros = base × scale). */
     val scale: String = "1",
 ) {
-    private val parsedScale: Double? = scale.toDoubleOrNull()
-    val scaleValid: Boolean
-        get() = parsedScale != null && parsedScale > 0 && parsedScale.isFinite()
+    val scaleValid: Boolean get() = scale.toPositiveOrNull() != null
 
     /** Parsed [scale], falling back to 1.0 when invalid (e.g. for dialogs that need a Double). */
     val scaleFactor: Double
-        get() = parsedScale?.takeIf { scaleValid } ?: 1.0
+        get() = scale.toPositiveOrNull() ?: 1.0
 
     val canSave: Boolean
-        get() = name.isNotBlank() && kcal.toDoubleOrNull()?.let { it >= 0 } == true && scaleValid
-}
-
-/** Formats a factor/macro for display, rounding to 2dp to absorb floating-point compounding
- * error and trimming trailing zeros (2.0 -> "2", 1.5 -> "1.5"). Mirrors
- * [com.tdee.app.ui.MealMultiplierDialog]'s presetLabel. */
-private fun formatNum(v: Double): String {
-    val rounded = Math.round(v * 100) / 100.0
-    return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
+        get() = name.isNotBlank() && kcal.toAmountOrNull() != null && scaleValid
 }
 
 /**
@@ -55,9 +49,8 @@ class EditFoodEntryViewModel(
     private val _state = MutableStateFlow(EditFoodEntryState())
     val state: StateFlow<EditFoodEntryState> = _state.asStateFlow()
 
-    private val _saved = MutableStateFlow(false)
-    /** Flips to true after a successful save. Observe to navigate away. */
-    val saved: StateFlow<Boolean> = _saved.asStateFlow()
+    private val saver = SaveOnce(viewModelScope)
+    val saved: StateFlow<Boolean> = saver.saved
 
     private val _loggedToDate = MutableStateFlow<LocalDate?>(null)
     /** Set to the target date after a successful "log to another day"; drives a confirmation label. */
@@ -66,11 +59,7 @@ class EditFoodEntryViewModel(
     // Native (×1) values the displayed, scaled fields are derived from. Updated whenever the
     // user edits a macro/kcal/grams field directly (that field's base is redefined from the
     // typed, currently-scaled value); read whenever the scale field changes to recompute display.
-    private var baseKcal = 0.0
-    private var baseProtein = 0.0
-    private var baseFat = 0.0
-    private var baseCarb = 0.0
-    private var baseGrams = 0.0
+    private var base = FoodItem("", 0.0, 0.0, 0.0, 0.0, 0.0)
 
     // The entry's scaleFactor as last persisted to the DB (set on load, refreshed on successful
     // save). Used by [logToDate] instead of the live [EditFoodEntryState.scaleFactor], since that
@@ -82,11 +71,7 @@ class EditFoodEntryViewModel(
             val entry = repo.getFoodEntry(foodId) ?: return@launch
             val scale = entry.scaleFactor.takeIf { it > 0 } ?: 1.0
             storedScaleFactor = scale
-            baseKcal = entry.kcal / scale
-            baseProtein = entry.proteinG / scale
-            baseFat = entry.fatG / scale
-            baseCarb = entry.carbG / scale
-            baseGrams = entry.grams / scale
+            base = entry.toItem().copy(grams = entry.grams).scaledBy(1 / scale)
             _state.value = EditFoodEntryState(
                 name = entry.name,
                 kcal = entry.kcal.toString(),
@@ -94,74 +79,75 @@ class EditFoodEntryViewModel(
                 fatG = if (entry.fatG > 0) entry.fatG.toString() else "",
                 carbG = if (entry.carbG > 0) entry.carbG.toString() else "",
                 grams = if (entry.grams > 0) entry.grams.toString() else "",
-                scale = formatNum(scale),
+                scale = formatFactor(scale),
             )
         }
     }
 
-    fun setName(v: String) = _state.value.let { _state.value = it.copy(name = v) }
+    fun setName(v: String) = _state.update { it.copy(name = v) }
+
+    /** The native amount for a typed, currently scaled one; [old] when the text is not a valid amount. */
+    private fun native(v: String, old: Double) = v.toAmountOrNull()?.div(_state.value.scaleFactor) ?: old
 
     fun setKcal(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { baseKcal = it / _state.value.scaleFactor }
-        _state.value = _state.value.copy(kcal = v)
+        base = base.copy(kcal = native(v, base.kcal))
+        _state.update { it.copy(kcal = v) }
     }
 
     fun setProteinG(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { baseProtein = it / _state.value.scaleFactor }
-        _state.value = _state.value.copy(proteinG = v)
+        base = base.copy(proteinG = native(v, base.proteinG))
+        _state.update { it.copy(proteinG = v) }
     }
 
     fun setFatG(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { baseFat = it / _state.value.scaleFactor }
-        _state.value = _state.value.copy(fatG = v)
+        base = base.copy(fatG = native(v, base.fatG))
+        _state.update { it.copy(fatG = v) }
     }
 
     fun setCarbG(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { baseCarb = it / _state.value.scaleFactor }
-        _state.value = _state.value.copy(carbG = v)
+        base = base.copy(carbG = native(v, base.carbG))
+        _state.update { it.copy(carbG = v) }
     }
 
     fun setGrams(v: String) {
-        v.toDoubleOrNull()?.takeIf { it >= 0 }?.let { baseGrams = it / _state.value.scaleFactor }
-        _state.value = _state.value.copy(grams = v)
+        base = base.copy(grams = native(v, base.grams ?: 0.0))
+        _state.update { it.copy(grams = v) }
     }
 
     /** Edits the scale field; when it parses to a valid factor > 0, recomputes the displayed
      * macro/kcal/grams fields as base × factor. An invalid factor updates only the field itself
      * (leaves the displayed macros alone; [EditFoodEntryState.canSave] goes false). */
     fun setScale(v: String) {
-        val f = v.toDoubleOrNull()
-        if (f != null && f > 0 && f.isFinite()) {
-            _state.value = _state.value.copy(
+        val item = v.toPositiveOrNull()?.let { base.scaledBy(it) }
+        fun text(amount: Double) = if (amount > 0) formatFactor(amount) else ""
+        _state.update {
+            if (item == null) it.copy(scale = v) else it.copy(
                 scale = v,
-                kcal = formatNum(baseKcal * f),
-                proteinG = if (baseProtein > 0) formatNum(baseProtein * f) else "",
-                fatG = if (baseFat > 0) formatNum(baseFat * f) else "",
-                carbG = if (baseCarb > 0) formatNum(baseCarb * f) else "",
-                grams = if (baseGrams > 0) formatNum(baseGrams * f) else "",
+                kcal = formatFactor(item.kcal),
+                proteinG = text(item.proteinG),
+                fatG = text(item.fatG),
+                carbG = text(item.carbG),
+                grams = text(item.grams ?: 0.0),
             )
-        } else {
-            _state.value = _state.value.copy(scale = v)
         }
     }
 
     fun save() {
         val s = _state.value
-        val kcalVal = s.kcal.toDoubleOrNull()?.takeIf { it >= 0 } ?: return
-        if (s.name.isBlank() || !s.scaleValid) return
-        viewModelScope.launch {
+        if (!s.canSave) return
+        saver.run {
             repo.updateFood(
                 id = foodId,
                 name = s.name.trim(),
-                kcal = kcalVal,
-                proteinG = s.proteinG.toDoubleOrNull()?.takeIf { v -> v >= 0 } ?: 0.0,
-                fatG = s.fatG.toDoubleOrNull()?.takeIf { v -> v >= 0 } ?: 0.0,
-                carbG = s.carbG.toDoubleOrNull()?.takeIf { v -> v >= 0 } ?: 0.0,
-                grams = s.grams.toDoubleOrNull()?.takeIf { v -> v >= 0 },
+                kcal = s.kcal.toAmountOrNull() ?: 0.0,
+                proteinG = s.proteinG.toAmountOrNull() ?: 0.0,
+                fatG = s.fatG.toAmountOrNull() ?: 0.0,
+                carbG = s.carbG.toAmountOrNull() ?: 0.0,
+                grams = s.grams.toAmountOrNull(),
                 scaleFactor = s.scaleFactor,
             )
             storedScaleFactor = s.scaleFactor
-            _saved.value = true
+            true
         }
     }
 
@@ -178,15 +164,6 @@ class EditFoodEntryViewModel(
             val relativeFactor = confirmedFactor / storedScaleFactor
             repo.repeatEntry(foodId, targetDate = date, factor = relativeFactor)
             _loggedToDate.value = date
-        }
-    }
-
-    companion object {
-        fun factory(foodId: Long): ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as TdeeApplication
-                EditFoodEntryViewModel(app.container.repository, foodId)
-            }
         }
     }
 }

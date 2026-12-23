@@ -58,7 +58,6 @@ class TdeeRepositoryMealGroupTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -79,8 +78,8 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodGroup assigns one shared mealId to all inserted rows`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -96,7 +95,7 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodGroup stores all item fields correctly`() = runTest {
         repo.addFoodGroup(
             listOf(
-                NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, 120.0),
+                FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, 120.0),
             )
         )
 
@@ -117,8 +116,8 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodGroup items share the same timestamp`() = runTest {
         repo.addFoodGroup(
             listOf(
-                NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null),
-                NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null),
+                FoodItem("A", 100.0, 0.0, 0.0, 0.0, null),
+                FoodItem("B", 200.0, 0.0, 0.0, 0.0, null),
             )
         )
 
@@ -129,15 +128,15 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `addFoodGroup returns distinct mealIds for separate calls`() = runTest {
-        val id1 = repo.addFoodGroup(listOf(NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
-        val id2 = repo.addFoodGroup(listOf(NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
+        val id1 = repo.addFoodGroup(listOf(FoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
+        val id2 = repo.addFoodGroup(listOf(FoodItem("B", 200.0, 0.0, 0.0, 0.0, null)))
 
         assertTrue("Two separate calls should produce different mealIds", id1 != id2)
     }
 
     @Test
     fun `addFoodGroup entries are not visible under a different userId`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null)))
+        repo.addFoodGroup(listOf(FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null)))
 
         val other = db.foodEntryDao().getActive("other-user")
         assertTrue(other.isEmpty())
@@ -147,8 +146,8 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodGroup persists each item's factor as scaleFactor`() = runTest {
         repo.addFoodGroup(
             listOf(
-                NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0),
-                NewFoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null),
+                FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0),
+                FoodItem("Egg", 70.0, 6.0, 5.0, 0.0, null),
             )
         )
 
@@ -164,14 +163,14 @@ class TdeeRepositoryMealGroupTest {
     @Test
     fun `addItemsToMeal appends items with the same mealId, mealName, and timestamp`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Burger", 500.0, 25.0, 20.0, 40.0, null)),
+            listOf(FoodItem("Burger", 500.0, 25.0, 20.0, 40.0, null)),
             mealName = "Lunch",
         )
         val original = db.foodEntryDao().getActive(userId).first()
 
         repo.addItemsToMeal(
             mealId,
-            listOf(NewFoodItem("Fries", 300.0, 4.0, 15.0, 40.0, null, factor = 1.5)),
+            listOf(FoodItem("Fries", 300.0, 4.0, 15.0, 40.0, null, factor = 1.5)),
         )
 
         val entries = db.foodEntryDao().getByMeal(userId, mealId)
@@ -187,12 +186,12 @@ class TdeeRepositoryMealGroupTest {
     fun `addItemsToMeal lands on the meal's original log-day even when it was logged in the past`() = runTest {
         val pastDate = fixedNow.atZone(zone).toLocalDate().minusDays(5)
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
             loggedDate = pastDate,
         )
         val original = db.foodEntryDao().getActive(userId).first()
 
-        repo.addItemsToMeal(mealId, listOf(NewFoodItem("Berries", 50.0, 1.0, 0.0, 12.0, null)))
+        repo.addItemsToMeal(mealId, listOf(FoodItem("Berries", 50.0, 1.0, 0.0, 12.0, null)))
 
         val entries = db.foodEntryDao().getByMeal(userId, mealId)
         val berries = entries.first { it.name == "Berries" }
@@ -202,14 +201,14 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `addItemsToMeal on an unknown mealId is a no-op`() = runTest {
-        repo.addItemsToMeal("unknown-meal", listOf(NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
+        repo.addItemsToMeal("unknown-meal", listOf(FoodItem("A", 100.0, 0.0, 0.0, 0.0, null)))
 
         assertTrue(db.foodEntryDao().getActive(userId).isEmpty())
     }
 
     @Test
     fun `addItemsToMeal with empty list is a no-op`() = runTest {
-        val mealId = repo.addFoodGroup(listOf(NewFoodItem("Burger", 500.0, 25.0, 20.0, 40.0, null)))
+        val mealId = repo.addFoodGroup(listOf(FoodItem("Burger", 500.0, 25.0, 20.0, 40.0, null)))
 
         repo.addItemsToMeal(mealId, emptyList())
 
@@ -224,8 +223,8 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodItems inserts standalone entries with null mealId and mealName`() = runTest {
         repo.addFoodItems(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null, factor = 1.5),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null, factor = 1.5),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -253,7 +252,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `getFoodEntry returns the entry with the given id`() = runTest {
-        val mealId = repo.addFoodGroup(listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)))
+        val mealId = repo.addFoodGroup(listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)))
         val inserted = db.foodEntryDao().getActive(userId).first()
 
         val fetched = repo.getFoodEntry(inserted.id)
@@ -274,7 +273,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `updateFood changes name and macros`() = runTest {
-        val mealId = repo.addFoodGroup(listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
+        val mealId = repo.addFoodGroup(listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
         val original = db.foodEntryDao().getActive(userId).first()
 
         repo.updateFood(original.id, "Updated Apple", 100.0, 1.0, 0.5, 26.0, 150.0)
@@ -290,7 +289,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `updateFood preserves userId, timestamp, createdAt, mealId, and rawText`() = runTest {
-        val mealId = repo.addFoodGroup(listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
+        val mealId = repo.addFoodGroup(listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
         val original = db.foodEntryDao().getActive(userId).first()
 
         repo.updateFood(original.id, "Updated Apple", 100.0, 1.0, 0.5, 26.0, null)
@@ -306,7 +305,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `updateFood sets updatedAt to clock instant`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
+        repo.addFoodGroup(listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
         val original = db.foodEntryDao().getActive(userId).first()
 
         repo.updateFood(original.id, "Updated", 100.0, 0.0, 0.0, 0.0, null)
@@ -317,7 +316,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `updateFood resets scaleFactor to 1point0`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0)))
+        repo.addFoodGroup(listOf(FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0)))
         val original = db.foodEntryDao().getActive(userId).first()
         assertEquals(2.0, original.scaleFactor, 0.001)
 
@@ -329,7 +328,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `updateFood persists a passed scaleFactor`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0)))
+        repo.addFoodGroup(listOf(FoodItem("Rice", 200.0, 4.0, 1.0, 44.0, null, factor = 2.0)))
         val original = db.foodEntryDao().getActive(userId).first()
         assertEquals(2.0, original.scaleFactor, 0.001)
 
@@ -355,8 +354,8 @@ class TdeeRepositoryMealGroupTest {
     fun `softDeleteMeal soft-deletes all rows in the group`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -370,13 +369,13 @@ class TdeeRepositoryMealGroupTest {
     fun `softDeleteMeal does not affect rows from other groups`() = runTest {
         val mealId1 = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
         val mealId2 = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null),
+                FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null),
             )
         )
 
@@ -392,8 +391,8 @@ class TdeeRepositoryMealGroupTest {
     fun `softDeleteMeal sets deletedAt to clock instant for each row`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("A", 100.0, 0.0, 0.0, 0.0, null),
-                NewFoodItem("B", 200.0, 0.0, 0.0, 0.0, null),
+                FoodItem("A", 100.0, 0.0, 0.0, 0.0, null),
+                FoodItem("B", 200.0, 0.0, 0.0, 0.0, null),
             )
         )
 
@@ -411,8 +410,8 @@ class TdeeRepositoryMealGroupTest {
     fun `addFoodGroup with mealName stamps all rows with that name`() = runTest {
         repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             ),
             mealName = "Breakfast",
         )
@@ -426,7 +425,7 @@ class TdeeRepositoryMealGroupTest {
     @Test
     fun `addFoodGroup without mealName leaves mealName null on all rows`() = runTest {
         repo.addFoodGroup(
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
         )
 
         val entries = db.foodEntryDao().getActive(userId)
@@ -442,8 +441,8 @@ class TdeeRepositoryMealGroupTest {
     fun `renameMeal stamps the new name on every row of the group`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             ),
             mealName = "Breakfast",
         )
@@ -459,7 +458,7 @@ class TdeeRepositoryMealGroupTest {
     @Test
     fun `renameMeal names a group that had no name`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
+            listOf(FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, null)),
         )
 
         repo.renameMeal(mealId, "Morning oats")
@@ -470,11 +469,11 @@ class TdeeRepositoryMealGroupTest {
     @Test
     fun `renameMeal does not affect other groups`() = runTest {
         val mealId1 = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)),
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)),
             mealName = "Breakfast",
         )
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null)),
+            listOf(FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null)),
             mealName = "Lunch",
         )
 
@@ -486,7 +485,7 @@ class TdeeRepositoryMealGroupTest {
 
     @Test
     fun `renameFood changes only the name and bumps updatedAt`() = runTest {
-        repo.addFoodGroup(listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
+        repo.addFoodGroup(listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null)))
         val original = db.foodEntryDao().getActive(userId).first()
 
         repo.renameFood(original.id, "Green apple")

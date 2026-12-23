@@ -16,11 +16,13 @@ import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 /**
  * Tests for the backdated-logging overloads introduced in Module 10:
- *   - [TdeeRepository.addFood] with [loggedDate]
+ *   - [TdeeRepository.addFoodItems] with [loggedDate]
  *   - [TdeeRepository.addWeight] with [loggedDate]
  *
  * Fixed "now" = 2026-06-21T12:00:00Z → log-day 2026-06-21 (dayStartHour = 0, UTC).
@@ -74,7 +76,6 @@ class TdeeRepositoryBackdateTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -121,7 +122,7 @@ class TdeeRepositoryBackdateTest {
             loggedDate = pastDate,
         )
 
-        val todayEntries = repo.todayFoodEntries()
+        val todayEntries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertTrue("Past-dated entry must not show up in today's list", todayEntries.isEmpty())
     }
 
@@ -136,10 +137,7 @@ class TdeeRepositoryBackdateTest {
             loggedDate = pastDate,
         )
 
-        // Build the window for pastDate (dayStartHour=0, UTC): [2026-06-15T00:00Z, 2026-06-16T00:00Z).
-        val windowStart = pastDate.atStartOfDay(zone).toInstant()
-        val windowEnd = windowStart.plusSeconds(24 * 3600L)
-        val rangeEntries = db.foodEntryDao().getActiveInRange(userId, windowStart, windowEnd)
+        val rangeEntries = repo.foodEntriesForDate(pastDate)
         assertEquals("Entry should be found in past-day window query", 1, rangeEntries.size)
         assertEquals(300.0, rangeEntries[0].kcal, 0.001)
     }
@@ -155,7 +153,7 @@ class TdeeRepositoryBackdateTest {
             loggedDate = null,
         )
 
-        val todayEntries = repo.todayFoodEntries()
+        val todayEntries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, todayEntries.size)
         val resolvedDay = logDay(todayEntries[0].timestamp, zone, dayStartHour = 0)
         assertEquals("Entry log-day should equal today", today, resolvedDay)
@@ -175,6 +173,31 @@ class TdeeRepositoryBackdateTest {
         // For dayStartHour=0 the formula gives: pastDate at 00:00 UTC + 12h = pastDate at 12:00 UTC.
         val expected = Instant.parse("2026-06-15T12:00:00Z")
         assertEquals(expected, entry.timestamp)
+    }
+
+    @Test
+    fun `a 25 hour day keeps its last hour and a 23 hour day does not take the next day's first`() = runTest {
+        val newYork = ZoneId.of("America/New_York")
+        val nyRepo = TdeeRepository(
+            profileDao = db.userProfileDao(),
+            weightDao = db.weightEntryDao(),
+            foodDao = db.foodEntryDao(),
+            targetDao = db.targetPeriodDao(),
+            savedMealDao = db.savedMealDao(),
+            currentUser = CurrentUser { userId },
+            zone = newYork,
+            clock = Clock.fixed(LocalDateTime.of(2026, 11, 1, 23, 30).atZone(newYork).toInstant(), newYork),
+        )
+        nyRepo.addFood("Late snack", 100.0, 0.0, 0.0, 0.0)
+        val fallBack = LocalDate.of(2026, 11, 1)
+        assertEquals(1, nyRepo.foodEntriesForDate(fallBack).size)
+        assertEquals(0, nyRepo.foodEntriesForDate(fallBack.plusDays(1)).size)
+
+        val springForward = LocalDate.of(2026, 3, 8)
+        val nextDay = LocalDateTime.of(2026, 3, 9, 0, 30).atZone(newYork).toInstant()
+        db.foodEntryDao().insert(db.foodEntryDao().getActive(userId).first().copy(id = 0, timestamp = nextDay))
+        assertEquals(0, nyRepo.foodEntriesForDate(springForward).size)
+        assertEquals(1, nyRepo.foodEntriesForDate(springForward.plusDays(1)).size)
     }
 
     // -----------------------------------------------------------------------

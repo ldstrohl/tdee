@@ -1,7 +1,6 @@
 package com.tdee.app.data
 
 import java.time.Clock
-import java.time.Instant
 
 /**
  * Orchestrates a Health Connect → Room sync for weight entries.
@@ -10,7 +9,7 @@ import java.time.Instant
  * --------------
  * Each [HcWeight.uid] is stored as [WeightEntryEntity.healthConnectUid]. The DB schema
  * carries a UNIQUE index on (userId, healthConnectUid) ([idx_weight_user_hc_uid]).
- * Inserts use [WeightEntryDao.insertIgnoreDuplicate] (ON CONFLICT IGNORE), so:
+ * Inserts use [WeightEntryDao.insertIgnoreDuplicates] (ON CONFLICT IGNORE), so:
  *   - re-syncing a record that already exists is a no-op (returns -1, not counted).
  *   - syncing a superset of previous records inserts only the new ones.
  *   - records from other users are never touched.
@@ -42,34 +41,20 @@ class HealthConnectSyncManager(
     suspend fun sync(fullHistory: Boolean): Int {
         val userId = currentUser.userId()
 
-        val since: Instant? = if (fullHistory) {
-            null
-        } else {
-            // Find the most recent HC entry already stored for this user.
-            // getAll returns rows ordered by timestamp ASC, so the last entry is the latest.
-            weightDao.getAll(userId)
-                .lastOrNull { it.source == WeightSource.HEALTH_CONNECT }
-                ?.timestamp
-        }
-
-        val records = source.readWeights(since)
+        val since =
+            if (fullHistory) null else weightDao.getLatestTimestamp(userId, WeightSource.HEALTH_CONNECT)
         val now = clock.instant()
-
-        var inserted = 0
-        for (hcWeight in records) {
-            val entity = WeightEntryEntity(
+        val entries = source.readWeights(since).map {
+            WeightEntryEntity(
                 userId = userId,
-                timestamp = hcWeight.time,
-                weightKg = hcWeight.weightKg,
-                bodyFatPct = hcWeight.bodyFatPct,
+                timestamp = it.time,
+                weightKg = it.weightKg,
+                bodyFatPct = it.bodyFatPct,
                 source = WeightSource.HEALTH_CONNECT,
-                healthConnectUid = hcWeight.uid,
+                healthConnectUid = it.uid,
                 createdAt = now,
             )
-            val rowId = weightDao.insertIgnoreDuplicate(entity)
-            if (rowId != -1L) inserted++
         }
-
-        return inserted
+        return weightDao.insertIgnoreDuplicates(entries).count { it != -1L }
     }
 }

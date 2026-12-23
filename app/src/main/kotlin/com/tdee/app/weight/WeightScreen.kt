@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.tdee.app.insights.WeightTrendPanel
+import com.tdee.app.ui.Hint
+import com.tdee.app.ui.ScreenHeader
 
 @Composable
 fun WeightScreen(
@@ -41,14 +43,7 @@ fun WeightScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Weight", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ScreenHeader("Weight", onBack)
 
         // Headline numbers
         Row(
@@ -88,11 +83,7 @@ fun WeightScreen(
                 Text("Health Connect", style = MaterialTheme.typography.titleMedium)
                 when (state.hc) {
                     HcAvailability.CONNECTED -> {
-                        Text(
-                            "Auto-imports your weigh-ins. Pull the latest now:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Hint("Auto-imports your weigh-ins. Pull the latest now:")
                         Button(
                             onClick = viewModel::syncFromHealthConnect,
                             enabled = !state.syncing,
@@ -100,11 +91,7 @@ fun WeightScreen(
                         ) {
                             Text(if (state.syncing) "Syncing…" else "Sync now")
                         }
-                        Text(
-                            "Missing older weigh-ins? Pull your complete history:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Hint("Missing older weigh-ins? Pull your complete history:")
                         TextButton(
                             onClick = viewModel::reimportFullHistory,
                             enabled = !state.syncing,
@@ -112,16 +99,8 @@ fun WeightScreen(
                             Text("Re-import full history")
                         }
                     }
-                    HcAvailability.NEEDS_SETUP -> Text(
-                        "Connect Health Connect in Settings to auto-import your weight.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HcAvailability.UNAVAILABLE -> Text(
-                        "Health Connect isn't available on this device. Log weight manually below.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    HcAvailability.NEEDS_SETUP -> Hint("Connect Health Connect in Settings to auto-import your weight.")
+                    HcAvailability.UNAVAILABLE -> Hint("Health Connect isn't available on this device. Log weight manually below.")
                     HcAvailability.UNKNOWN -> Unit
                 }
                 state.syncStatus?.let {

@@ -23,7 +23,6 @@ import java.time.ZoneOffset
  * Tests for [TdeeRepository] extension functions:
  *   - [TdeeRepository.observeProfile]
  *   - [TdeeRepository.saveProfileAndSeedWeight]
- *   - [TdeeRepository.todayConsumed]
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -52,7 +51,6 @@ class TdeeRepositoryExtensionsTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -129,59 +127,6 @@ class TdeeRepositoryExtensionsTest {
     }
 
     // -----------------------------------------------------------------------
-    // todayConsumed()
-    // -----------------------------------------------------------------------
-
-    @Test
-    fun `todayConsumed returns null when no profile exists`() = runTest {
-        assertNull(repo.todayConsumed())
-    }
-
-    @Test
-    fun `todayConsumed returns null when profile exists but no food entries today`() = runTest {
-        db.userProfileDao().upsert(makeProfile(userId))
-
-        assertNull(repo.todayConsumed())
-    }
-
-    @Test
-    fun `todayConsumed sums today food entries`() = runTest {
-        db.userProfileDao().upsert(makeProfile(userId))
-
-        // Two entries on the same log-day as fixedNow (2026-06-21, dayStartHour=0)
-        val t1 = Instant.parse("2026-06-21T08:00:00Z")
-        val t2 = Instant.parse("2026-06-21T13:00:00Z")
-        db.foodEntryDao().insert(makeFoodEntry(userId, t1, kcal = 600.0))
-        db.foodEntryDao().insert(makeFoodEntry(userId, t2, kcal = 800.0))
-
-        val consumed = repo.todayConsumed()
-        assertNotNull(consumed)
-        assertEquals(1400.0, consumed!!.kcal, 0.001)
-    }
-
-    @Test
-    fun `todayConsumed excludes entries from previous log-days`() = runTest {
-        db.userProfileDao().upsert(makeProfile(userId))
-
-        // Entry yesterday — should not count
-        val yesterday = Instant.parse("2026-06-20T12:00:00Z")
-        db.foodEntryDao().insert(makeFoodEntry(userId, yesterday, kcal = 500.0))
-
-        assertNull(repo.todayConsumed())
-    }
-
-    @Test
-    fun `todayConsumed excludes soft-deleted entries`() = runTest {
-        db.userProfileDao().upsert(makeProfile(userId))
-
-        val t = Instant.parse("2026-06-21T09:00:00Z")
-        val id = db.foodEntryDao().insert(makeFoodEntry(userId, t, kcal = 700.0))
-        db.foodEntryDao().softDelete(id, fixedNow)
-
-        assertNull(repo.todayConsumed())
-    }
-
-    // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
 
@@ -196,22 +141,5 @@ class TdeeRepositoryExtensionsTest {
         dayStartHour = 0,
         createdAt = fixedNow,
         updatedAt = fixedNow,
-    )
-
-    private fun makeFoodEntry(uid: String, timestamp: Instant, kcal: Double) = FoodEntryEntity(
-        userId = uid,
-        timestamp = timestamp,
-        rawText = "test",
-        name = "Test Food",
-        quantity = 1.0,
-        unit = "serving",
-        grams = 100.0,
-        kcal = kcal,
-        proteinG = 20.0,
-        fatG = 10.0,
-        carbG = 50.0,
-        sourceDb = FoodSourceDb.MANUAL,
-        createdAt = timestamp,
-        updatedAt = timestamp,
     )
 }

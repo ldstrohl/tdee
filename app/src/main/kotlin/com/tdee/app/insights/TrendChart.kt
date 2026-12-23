@@ -1,7 +1,6 @@
 package com.tdee.app.insights
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,11 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +28,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tdee.app.data.PACE_NEEDS_DATA
@@ -40,12 +35,12 @@ import com.tdee.app.ui.theme.ChartColors
 import com.tdee.app.ui.theme.LocalChartColors
 import com.tdee.domain.KG_TO_LB
 import com.tdee.domain.PaceEstimator
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.roundToLong
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToLong
 
 // ---------------------------------------------------------------------------
 // Weight trend panel: header/Expand + range pills + prediction toggle + chart.
@@ -64,31 +59,8 @@ internal fun WeightTrendPanel(
     onMaximize: () -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Weight Trend", style = MaterialTheme.typography.titleMedium)
-            if (points.size >= 2) {
-                TextButton(onClick = onMaximize) { Text("Expand ⤢") }
-            }
-        }
-
-        // Range pills (own row)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            ChartRange.values().forEach { range ->
-                Pill(
-                    label = range.label,
-                    active = range == selectedRange,
-                    onClick = { onRangeSelected(range) },
-                )
-            }
-        }
+        ChartHeader("Weight Trend", canExpand = points.size >= 2, onExpand = onMaximize)
+        RangePills(selectedRange, onRangeSelected)
         // Prediction toggle on its own row so its label never clips
         Row(modifier = Modifier.fillMaxWidth()) {
             Pill(
@@ -109,23 +81,7 @@ internal fun WeightTrendPanel(
                 }
             }
 
-            points.size < 2 -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Add weigh-ins to see your trend",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
+            points.size < 2 -> ChartPlaceholder("Add weigh-ins to see your trend")
 
             else -> {
                 // Goal line always shows when a goal is set; the projection LINES only when toggled on.
@@ -175,8 +131,6 @@ internal fun WeightTrendChart(
 // Canvas drawing — matches trend_chart() geometry from design/charts_gen.py
 // ---------------------------------------------------------------------------
 
-// Shared with the expenditure chart's x-axis date ticks (same package).
-internal val DATE_FMT = DateTimeFormatter.ofPattern("MMM dd")
 private val DATE_FMT_LONG = DateTimeFormatter.ofPattern("MMM dd, yyyy")
 private val DASH_5_4 = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
 private val DASH_7_5 = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))
@@ -231,20 +185,6 @@ internal fun DrawScope.drawTrendChart(
     textMeasurer: TextMeasurer,
     xDomain: Pair<LocalDate, LocalDate>? = null,
 ) {
-    val w = size.width
-    val h = size.height
-
-    // Margins as fractions of the 880×340 reference viewBox
-    val ml = w * (58f / 880f)
-    val mr = w * (18f / 880f)
-    val mt = h * (22f / 340f)
-    val mb = h * (40f / 340f)
-    val pw = w - ml - mr
-    val ph = h - mt - mb
-
-    // Scale factor for strokes / radii relative to reference width
-    val scale = w / 880f
-
     // X domain — an explicit [xDomain] (from pinch/pan in the full-screen view) overrides the
     // data-derived span. The prediction overlay renders in both cases; the full-screen caller
     // extends its xDomain out to the projection end-dates so the lines fit within the window.
@@ -258,13 +198,6 @@ internal fun DrawScope.drawTrendChart(
         ).maxOrNull()?.takeIf { it.isAfter(historyDates.last()) }
         ?: historyDates.last()
 
-    val totalDays = ChronoUnit.DAYS.between(tMin, tMax).toFloat().coerceAtLeast(1f)
-
-    fun xOf(date: LocalDate): Float {
-        val offset = ChronoUnit.DAYS.between(tMin, date).toFloat()
-        return ml + pw * (offset / totalDays)
-    }
-
     // Y domain — include raw, ema, and goal in the range (only points within the visible window
     // when zoomed, so the vertical scale fits what's on screen).
     val yPoints = if (xDomain == null) points
@@ -273,63 +206,40 @@ internal fun DrawScope.drawTrendChart(
         addAll(yPoints.mapNotNull { it.rawLb })
         addAll(yPoints.map { it.emaLb })
         goalLb?.let { add(it) }
-        // The prediction lines run from the last EMA value to the goal; include both endpoints so a
+        // The prediction lines run from the last EMA value to the goal; include the start so a
         // window zoomed into the future (with no history points) still fits the lines on-scale.
         if (projReady != null) {
             add(points.last().emaLb)
-            goalLb?.let { add(it) }
         }
     }
     val vMin = (allYVals.minOrNull() ?: 100.0) - 2.0
     val vMax = (allYVals.maxOrNull() ?: 200.0) + 2.0
-    val vRange = (vMax - vMin).toFloat().coerceAtLeast(1f)
-
-    fun yOf(v: Double): Float = mt + ph * (1f - ((v - vMin) / vRange).toFloat())
-
-    // ---- 6 Gridlines + y-axis labels ----
-    val axisStyle = TextStyle(fontSize = 11.sp, color = colors.axisLabel)
-    for (k in 0..5) {
-        val v = vMin + (vMax - vMin) * k / 5.0
-        val y = yOf(v)
-        drawLine(color = colors.gridLine, start = Offset(ml, y), end = Offset(w - mr, y), strokeWidth = 1f)
-        val label = "%.0f".format(v)
-        val m = textMeasurer.measure(label, axisStyle)
-        drawText(m, topLeft = Offset(ml - m.size.width - 6f, y - m.size.height / 2f))
-    }
-
-    // ---- 6 Date ticks ----
-    for (k in 0..5) {
-        val dayOffset = totalDays * k / 5f
-        val tickDate = tMin.plusDays(dayOffset.toLong())
-        val x = ml + pw * (k / 5f)
-        val label = tickDate.format(DATE_FMT)
-        val m = textMeasurer.measure(label, axisStyle)
-        drawText(m, topLeft = Offset(x - m.size.width / 2f, h - mb + 6f))
-    }
+    val frame = ChartFrame(size, tMin, tMax, vMin, vMax)
+    frame.drawAxes(this, colors, textMeasurer)
 
     // ---- Goal dashed line + label (always shown when a goal is set) ----
     if (goalLb != null) {
-        val gy = yOf(goalLb)
+        val gy = frame.yOf(goalLb)
         drawLine(
             color = colors.goalLine,
-            start = Offset(ml, gy),
-            end = Offset(w - mr, gy),
+            start = Offset(frame.left, gy),
+            end = Offset(frame.right, gy),
             strokeWidth = 1.5f,
             pathEffect = DASH_5_4,
         )
         val glText = "goal %.0f lb".format(goalLb)
         val glM = textMeasurer.measure(glText, TextStyle(fontSize = 10.sp, color = colors.goalLine))
         // Left-anchored so it never collides with the right-side projection end-labels
-        drawText(glM, topLeft = Offset(ml + 4f, gy - glM.size.height - 4f))
+        drawText(glM, topLeft = Offset(frame.left + 4f, gy - glM.size.height - 4f))
     }
 
     // Clip the data series to the plot rect so a zoomed/panned window never bleeds into the gutter.
-    clipRect(left = ml, top = mt, right = w - mr, bottom = mt + ph) {
+    clipRect(left = frame.left, top = frame.top, right = frame.right, bottom = frame.bottom) {
         // ---- Raw scatter dots (r≈3.0 at reference width) ----
-        val rawRadius = 3.0f * scale
+        val rawRadius = 3.0f * frame.scale
         for (p in points) {
             val rawLb = p.rawLb ?: continue
-            drawCircle(color = colors.rawPoint, radius = rawRadius, center = Offset(xOf(p.date), yOf(rawLb)))
+            drawCircle(color = colors.rawPoint, radius = rawRadius, center = Offset(frame.xOf(p.date), frame.yOf(rawLb)))
         }
 
         // ---- EMA polyline (stroke-width 3 at reference width) ----
@@ -339,28 +249,28 @@ internal fun DrawScope.drawTrendChart(
             for (p in points) {
                 // A tracking gap ends the line; it starts again at the trend restart.
                 if (p.inBreak) { penDown = false; continue }
-                val x = xOf(p.date)
-                val y = yOf(p.emaLb)
+                val x = frame.xOf(p.date)
+                val y = frame.yOf(p.emaLb)
                 if (penDown) path.lineTo(x, y) else path.moveTo(x, y)
                 penDown = true
             }
-            drawPath(path, color = colors.emaLine, style = Stroke(width = 3f * scale))
+            drawPath(path, color = colors.emaLine, style = Stroke(width = 3f * frame.scale))
         }
     }
 
     // ---- Prediction overlay ----
     if (projReady != null) {
         val last = points.last()
-        val nowX = xOf(last.date)
-        val nowY = yOf(last.emaLb)
-        val goalY = if (goalLb != null) yOf(goalLb) else nowY
+        val nowX = frame.xOf(last.date)
+        val nowY = frame.yOf(last.emaLb)
+        val goalY = if (goalLb != null) frame.yOf(goalLb) else nowY
         // An x within the visible plot rect. Labels/divider text anchored well outside it are
         // skipped (e.g. when zoomed into a window that excludes the "now" line or an end-dot).
-        fun xVisible(x: Float) = x >= ml && x <= w - mr
+        fun xVisible(x: Float) = x >= frame.left && x <= frame.right
 
         // Shapes (divider + pace lines + end-dots) are clipped to the plot rect so a zoomed/panned
         // window never bleeds into the gutters or axes; labels are drawn unclipped below.
-        clipRect(left = ml, top = mt, right = w - mr, bottom = mt + ph) {
+        clipRect(left = frame.left, top = frame.top, right = frame.right, bottom = frame.bottom) {
             // P90 cone (under everything else): a translucent wedge from the "now" apex opening
             // rightward. Center line = trendNowLb + expectedRateLbPerDay·h; the linearly-growing
             // half-width means both edges are straight, so the wedge is an exact triangle whose apex
@@ -373,13 +283,13 @@ internal fun DrawScope.drawTrendChart(
                 val coneEnd = minOf(coneEndDate(projReady, last.date) ?: ePace.date, tMax)
                 val hEnd = ChronoUnit.DAYS.between(last.date, coneEnd)
                 if (hEnd > 0) {
-                    val coneEndX = xOf(coneEnd)
+                    val coneEndX = frame.xOf(coneEnd)
                     val centerEndLb = trendNowLb + projReady.expectedRateLbPerDay * hEnd
                     val halfEndLb = PaceEstimator.coneHalfWidthKg(hEnd) * KG_TO_LB
                     val cone = Path().apply {
                         moveTo(nowX, nowY)
-                        lineTo(coneEndX, yOf(centerEndLb + halfEndLb))
-                        lineTo(coneEndX, yOf(centerEndLb - halfEndLb))
+                        lineTo(coneEndX, frame.yOf(centerEndLb + halfEndLb))
+                        lineTo(coneEndX, frame.yOf(centerEndLb - halfEndLb))
                         close()
                     }
                     // Horizontal fade so the long-horizon tail reads lighter than the apex: full
@@ -392,9 +302,9 @@ internal fun DrawScope.drawTrendChart(
                         startX = nowX,
                         endX = coneEndX,
                     )
-                    val clipTop = if (goalLb != null && goalLb > trendNowLb) goalY else mt
-                    val clipBottom = if (goalLb != null && goalLb < trendNowLb) goalY else mt + ph
-                    clipRect(left = ml, top = clipTop, right = w - mr, bottom = clipBottom) {
+                    val clipTop = if (goalLb != null && goalLb > trendNowLb) goalY else frame.top
+                    val clipBottom = if (goalLb != null && goalLb < trendNowLb) goalY else frame.bottom
+                    clipRect(left = frame.left, top = clipTop, right = frame.right, bottom = clipBottom) {
                         drawPath(cone, brush = coneBrush)
                     }
                 }
@@ -403,39 +313,39 @@ internal fun DrawScope.drawTrendChart(
             // "now" vertical divider
             drawLine(
                 color = colors.nowDivider,
-                start = Offset(nowX, mt),
-                end = Offset(nowX, mt + ph),
+                start = Offset(nowX, frame.top),
+                end = Offset(nowX, frame.bottom),
                 strokeWidth = 1f,
                 pathEffect = DASH_3_3,
             )
             (projReady.goalPace as? PaceUi.Reachable)?.let { gPace ->
-                val endX = xOf(gPace.date)
+                val endX = frame.xOf(gPace.date)
                 drawLine(
                     color = colors.projectionGoal,
                     start = Offset(nowX, nowY),
                     end = Offset(endX, goalY),
-                    strokeWidth = 2.4f * scale,
+                    strokeWidth = 2.4f * frame.scale,
                     pathEffect = DASH_7_5,
                 )
-                drawCircle(color = colors.projectionGoal, radius = 4f * scale, center = Offset(endX, goalY))
+                drawCircle(color = colors.projectionGoal, radius = 4f * frame.scale, center = Offset(endX, goalY))
             }
             (projReady.expectedPace as? PaceUi.Reachable)?.let { ePace ->
-                val endX = xOf(ePace.date)
+                val endX = frame.xOf(ePace.date)
                 drawLine(
                     color = colors.projectionExpected,
                     start = Offset(nowX, nowY),
                     end = Offset(endX, goalY),
-                    strokeWidth = 2.4f * scale,
+                    strokeWidth = 2.4f * frame.scale,
                     pathEffect = DASH_7_5,
                 )
-                drawCircle(color = colors.projectionExpected, radius = 4f * scale, center = Offset(endX, goalY))
+                drawCircle(color = colors.projectionExpected, radius = 4f * frame.scale, center = Offset(endX, goalY))
             }
         }
 
         // "now" label
         if (xVisible(nowX)) {
             val nowM = textMeasurer.measure("now", TextStyle(fontSize = 9.sp, color = colors.nowLabel))
-            drawText(nowM, topLeft = Offset(nowX - nowM.size.width / 2f, mt + 2f))
+            drawText(nowM, topLeft = Offset(nowX - nowM.size.width / 2f, frame.top + 2f))
         }
 
         // Reachable-pace end-labels: collect goal/expected, then clamp each into the plot
@@ -446,14 +356,14 @@ internal fun DrawScope.drawTrendChart(
         // "not on track" warning note.
         val endLabels = mutableListOf<PlacedLabel>()
         fun addEndLabel(date: LocalDate, text: String, color: Color, above: Boolean) {
-            val endX = xOf(date)
+            val endX = frame.xOf(date)
             if (!xVisible(endX)) return
             val layout = textMeasurer.measure(
                 text,
                 TextStyle(fontSize = 10.sp, color = color, fontWeight = FontWeight.SemiBold),
             )
             val left = (endX - layout.size.width / 2f)
-                .coerceIn(ml, (w - mr - layout.size.width).coerceAtLeast(ml))
+                .coerceIn(frame.left, (frame.right - layout.size.width).coerceAtLeast(frame.left))
             val top = if (above) goalY - layout.size.height - 10f else goalY + 16f
             endLabels += PlacedLabel(layout, left, top)
         }
@@ -480,10 +390,10 @@ internal fun DrawScope.drawTrendChart(
                 "current pace: $note",
                 TextStyle(fontSize = 9.sp, color = colors.projectionCurrent),
             )
-            drawText(noteM, topLeft = Offset(nowX + 4f, mt + ph - noteM.size.height - 4f))
+            drawText(noteM, topLeft = Offset(nowX + 4f, frame.bottom - noteM.size.height - 4f))
         }
 
-        deOverlapY(endLabels, topLimit = mt, bottomLimit = mt + ph, gap = 3f)
+        deOverlapY(endLabels, topLimit = frame.top, bottomLimit = frame.bottom, gap = 3f)
         endLabels.forEach { drawText(it.layout, topLeft = Offset(it.left, it.top)) }
     }
 }

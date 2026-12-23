@@ -72,67 +72,22 @@ fun SettingsScreen(
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
         }
 
-        // Edit profile entry
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onEditProfile() }
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Edit profile", style = MaterialTheme.typography.bodyLarge)
-        }
-
-        // Meal parsing (AI) entry
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onMealParsing() }
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text("Meal parsing (AI)", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Choose a provider and add an API key to log meals in plain language",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        // Health Connect entry
-        HealthConnectEntry(state = healthConnectState, onTap = onHealthConnectTap)
-
-        // Export data entry — dumps history to CSV and opens the Android share sheet.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onExportData() }
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text("Export data", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Share a CSV of your weight, calories, macros, and TDEE",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        // Backup & restore entry
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onBackup() }
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text("Backup & restore", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Back up your data to Google Drive",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        SettingsEntry("Edit profile", onClick = onEditProfile)
+        SettingsEntry(
+            "Meal parsing (AI)",
+            "Choose a provider and add an API key to log meals in plain language",
+            onClick = onMealParsing,
+        )
+        SettingsEntry(
+            "Health Connect",
+            healthConnectState.subtitle(),
+            enabled = healthConnectState !is HealthConnectUiState.Working,
+            onClick = onHealthConnectTap,
+        )
+        SettingsEntry(
+            "Export data", "Share a CSV of your weight, calories, macros, and TDEE", onClick = onExportData,
+        )
+        SettingsEntry("Backup & restore", "Back up your data to Google Drive", onClick = onBackup)
 
         // Debug-only Health Connect test-data writer.
         if (BuildConfig.DEBUG && onDebugWriteSampleWeights != null) {
@@ -177,38 +132,33 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun HealthConnectEntry(
-    state: HealthConnectUiState,
-    onTap: () -> Unit,
-) {
-    // Connected + idle and Working states don't have a primary tap action beyond
-    // "Sync now"; Loading/Unavailable/NeedsPermission all drive the same onTap which
-    // the host interprets based on current state.
-    val enabled = state !is HealthConnectUiState.Working
+private fun SettingsEntry(title: String, subtitle: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .let { if (enabled) it.clickable { onTap() } else it }
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text("Health Connect", style = MaterialTheme.typography.bodyLarge)
-        val subtitle = when (state) {
-            HealthConnectUiState.Loading -> "Checking availability…"
-            is HealthConnectUiState.Unavailable -> state.message
-            HealthConnectUiState.NeedsPermission -> "Tap to connect and import weight history"
-            HealthConnectUiState.Working -> "Syncing…"
-            is HealthConnectUiState.Connected ->
-                when (val n = state.lastImported) {
-                    null -> "Connected — tap to sync now"
-                    else -> "Connected — imported $n new ${if (n == 1) "entry" else "entries"}. Tap to sync now"
-                }
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        if (subtitle != null) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    }
+}
+
+private fun HealthConnectUiState.subtitle(): String = when (this) {
+    HealthConnectUiState.Loading -> "Checking availability…"
+    is HealthConnectUiState.Unavailable -> message
+    HealthConnectUiState.NeedsPermission -> "Tap to connect and import weight history"
+    HealthConnectUiState.Working -> "Syncing…"
+    is HealthConnectUiState.Connected -> when (lastImported) {
+        null -> "Connected — tap to sync now"
+        else -> "Connected — imported $lastImported new ${if (lastImported == 1) "entry" else "entries"}. Tap to sync now"
     }
 }
 

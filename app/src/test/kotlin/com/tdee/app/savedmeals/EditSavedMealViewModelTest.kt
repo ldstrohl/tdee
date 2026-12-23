@@ -6,9 +6,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
-import com.tdee.app.data.NewFoodItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.SavedMealEntity
-import com.tdee.app.data.SavedMealItem
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.domain.ActivityLevel
@@ -111,7 +110,6 @@ class EditSavedMealViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -135,8 +133,8 @@ class EditSavedMealViewModelTest {
     private suspend fun seedMeal(): Long = repo.saveMeal(
         "Breakfast",
         listOf(
-            NewFoodItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0),
-            NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+            FoodItem("Oats", 300.0, 10.0, 5.0, 55.0, 80.0),
+            FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
         ),
     )
 
@@ -166,10 +164,10 @@ class EditSavedMealViewModelTest {
         assertEquals(listOf(porridge, banana), stored(id).items)
 
         vm.scaleItem(1, 2.0)
-        assertEquals(SavedMealItem("Banana", 210.0, 2.6, 0.8, 54.0, null, factor = 2.0), stored(id).items[1])
+        assertEquals(FoodItem("Banana", 210.0, 2.6, 0.8, 54.0, null, factor = 2.0), stored(id).items[1])
         assertEquals(porridge, stored(id).items[0])
 
-        val milk = SavedMealItem("Milk", 100.0, 8.0, 2.0, 12.0, 240.0)
+        val milk = FoodItem("Milk", 100.0, 8.0, 2.0, 12.0, 240.0)
         vm.addItem(milk)
         assertEquals(milk, stored(id).items[2])
     }
@@ -207,14 +205,14 @@ class EditSavedMealViewModelTest {
 
     @Test
     fun `form round-trips an item, including unknown serving and scale factor`() {
-        val item = SavedMealItem("Banana", 157.5, 2.0, 0.6, 40.5, null, factor = 1.5)
+        val item = FoodItem("Banana", 157.5, 2.0, 0.6, 40.5, null, factor = 1.5)
         assertEquals(item, SavedMealItemForm(item).toItem())
     }
 
     @Test
     fun `form needs a name and valid non-negative numbers, and reads blank macros as zero`() {
         val form = SavedMealItemForm(name = " Egg ", kcal = "70")
-        assertEquals(SavedMealItem("Egg", 70.0, 0.0, 0.0, 0.0, null), form.toItem())
+        assertEquals(FoodItem("Egg", 70.0, 0.0, 0.0, 0.0, null), form.toItem())
 
         assertNull(form.copy(name = " ").toItem())
         assertNull(form.copy(kcal = "").toItem())

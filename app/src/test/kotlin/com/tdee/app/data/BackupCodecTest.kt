@@ -112,8 +112,8 @@ class BackupCodecTest {
         userId = testUserId,
         name = "Protein shake",
         items = listOf(
-            SavedMealItem(name = "Whey", kcal = 120.0, proteinG = 24.0, fatG = 1.0, carbG = 2.0, grams = 30.0, factor = 1.0),
-            SavedMealItem(name = "Milk", kcal = 100.0, proteinG = 8.0, fatG = 2.5, carbG = 12.0, grams = null, factor = 2.0),
+            FoodItem(name = "Whey", kcal = 120.0, proteinG = 24.0, fatG = 1.0, carbG = 2.0, grams = 30.0, factor = 1.0),
+            FoodItem(name = "Milk", kcal = 100.0, proteinG = 8.0, fatG = 2.5, carbG = 12.0, grams = null, factor = 2.0),
         ),
         createdAt = Instant.parse("2024-06-01T00:00:00Z"),
     )

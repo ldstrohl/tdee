@@ -1,9 +1,10 @@
 package com.tdee.app.data
 
+import com.tdee.domain.Macro
 import com.tdee.app.addfood.FoodParser
 import com.tdee.app.addfood.ParseErrorKind
 import com.tdee.app.addfood.ParseResult
-import com.tdee.app.addfood.ParsedFoodItem
+import com.tdee.app.data.FoodItem
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -100,16 +101,13 @@ class ProductLookupServiceTest {
         {"code":"0049000006344","status":0,"status_verbose":"product not found"}
     """.trimIndent()
 
-    private fun estimatedItem(fat: Double, kcal: Double = 999.0, protein: Double = 999.0) = ParsedFoodItem(
+    private fun estimatedItem(fat: Double, kcal: Double = 999.0, protein: Double = 999.0) = FoodItem(
         name = "LLM guess",
-        displayQuantity = 100.0,
-        unit = "g",
         grams = 100.0,
         kcal = kcal,
         proteinG = protein,
         fatG = fat,
         carbG = 999.0,
-        needsConfirmation = true,
     )
 
     // -----------------------------------------------------------------------
@@ -240,16 +238,13 @@ class ProductLookupServiceTest {
 
     @Test
     fun `fillGaps only touches fields named in gaps`() {
-        val off = ParsedFoodItem(
+        val off = FoodItem(
             name = "Off Item",
-            displayQuantity = 1.0,
-            unit = "serving",
             grams = 28.0,
             kcal = 150.0,
             proteinG = 1.0,
             fatG = 0.0,
             carbG = 16.0,
-            needsConfirmation = true,
         )
         val llm = estimatedItem(fat = 8.96, kcal = 999.0, protein = 999.0)
 
@@ -261,7 +256,5 @@ class ProductLookupServiceTest {
         assertEquals(16.0, filled.carbG, 0.001)
         assertEquals("Off Item", filled.name)
         assertEquals(28.0, filled.grams)
-        assertEquals("serving", filled.unit)
-        assertEquals(1.0, filled.displayQuantity, 0.001)
     }
 }

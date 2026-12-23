@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.tdee.app.TdeeApplication
+import kotlinx.coroutines.CancellationException
 import java.time.Clock
 import java.util.concurrent.TimeUnit
 
@@ -93,6 +94,8 @@ class DriveBackupWorker(
                 // Consent missing; retrying without user action is hopeless and wastes battery.
                 setNeedsReconnect(true)
                 Result.failure()
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 Result.retry()
             }

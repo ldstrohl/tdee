@@ -71,7 +71,6 @@ class TdeeRepositoryTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -211,137 +210,23 @@ class TdeeRepositoryTest {
     }
 
     // -----------------------------------------------------------------------
-    // 3. project()
-    // -----------------------------------------------------------------------
-
-    @Test
-    fun `project with deficit intake and goal below current trend returns Reachable`() = runTest {
-        val estimate = repo.currentEstimate()
-        val trendKg = repo.currentTrendKg()
-
-        // Goal weight = 75 kg (below ~79 kg trend). Deficit intake = TDEE - 500.
-        val deficitIntake = estimate.valueKcal - 500.0
-        val goalKg = 75.0
-
-        val projection = repo.project(deficitIntake, goalKg)
-
-        assertTrue(
-            "deficit toward a lower goal should be Reachable, got $projection",
-            projection is Projection.Reachable,
-        )
-        val reachable = projection as Projection.Reachable
-        // Predicted date must be in the future.
-        assertTrue(
-            "predictedDate should be after today",
-            reachable.predictedDate.isAfter(LocalDate.of(2026, 6, 21)),
-        )
-        // Rate should be negative (losing weight).
-        assertTrue("rateKgPerDay should be negative for a deficit", reachable.rateKgPerDay < 0)
-    }
-
-    @Test
-    fun `project with surplus intake while goal is below current trend returns Unreachable`() = runTest {
-        val estimate = repo.currentEstimate()
-        val trendKg = repo.currentTrendKg()
-
-        // Goal weight below current trend, but intake is above TDEE (gaining, not losing).
-        val surplusIntake = estimate.valueKcal + 500.0
-        val goalKg = 75.0 // below ~79 kg trend
-
-        val projection = repo.project(surplusIntake, goalKg)
-
-        assertTrue(
-            "surplus intake toward a lower goal should be Unreachable, got $projection",
-            projection is Projection.Unreachable,
-        )
-    }
-
-    // -----------------------------------------------------------------------
-    // 4. recomputeTrendCache()
-    // -----------------------------------------------------------------------
-
-    @Test
-    fun `recomputeTrendCache writes one row per log-day from first sample through current log-day`() =
-        runTest {
-            repo.recomputeTrendCache()
-
-            val rows = db.weightTrendCacheDao().getAll(userId)
-
-            // First sample day = 2026-06-13; current log-day = 2026-06-21.
-            // Inclusive count = 9 days.
-            val firstDay = LocalDate.of(2026, 6, 13)
-            val lastDay = LocalDate.of(2026, 6, 21)
-            val expectedCount = firstDay.until(lastDay).days + 1
-            assertEquals("Expected one cache row per log-day", expectedCount, rows.size)
-
-            // Verify first and last dates.
-            assertEquals(firstDay, rows.first().date)
-            assertEquals(lastDay, rows.last().date)
-        }
-
-    @Test
-    fun `recomputeTrendCache emaKg matches engine weightTrendAt for spot-checked day`() = runTest {
-        repo.recomputeTrendCache()
-
-        // Spot-check: 2026-06-15 (index 2, third weight entry = 79.8 kg seeded but EMA is smoothed).
-        val spotDay = LocalDate.of(2026, 6, 15)
-
-        // Build the expected value using the engine directly with the same data.
-        val samples = db.weightEntryDao().getAll(userId).toWeightSamples()
-        val intake = db.foodEntryDao().getActive(userId).toDailyIntake(zone, 0)
-        val profileEntity = db.userProfileDao().get(userId)!!
-        val profile = profileEntity.toDomain()
-        val engine = KalmanTdeeEngine(samples, intake, profile, zone)
-
-        // Instant that maps to spotDay's log-day: midnight + 0 hours (dayStartHour=0).
-        val spotInstant = spotDay.atStartOfDay(zone).toInstant()
-        val expectedEma = engine.weightTrendAt(spotInstant)
-
-        val cachedRow = db.weightTrendCacheDao().getByDate(userId, spotDay)!!
-        assertEquals("emaKg should match engine.weightTrendAt for $spotDay", expectedEma, cachedRow.emaKg, 0.001)
-    }
-
-    @Test
-    fun `recomputeTrendCache is a no-op when no weight samples exist`() = runTest {
-        // Clear weight data.
-        db.weightEntryDao().deleteAll()
-
-        repo.recomputeTrendCache() // should not throw
-
-        val rows = db.weightTrendCacheDao().getAll(userId)
-        assertEquals("no rows should be written when there are no samples", 0, rows.size)
-    }
-
-    // -----------------------------------------------------------------------
-    // 5. Missing profile throws documented exception
+    // 3. Missing profile throws documented exception
     // -----------------------------------------------------------------------
 
     @Test(expected = IllegalStateException::class)
     fun `currentEstimate throws IllegalStateException when no profile exists`(): Unit = runTest {
-        db.userProfileDao().deleteAll()
+        db.userProfileDao().delete(userId)
         repo.currentEstimate()
     }
 
     @Test(expected = IllegalStateException::class)
     fun `proposedTargets throws IllegalStateException when no profile exists`(): Unit = runTest {
-        db.userProfileDao().deleteAll()
+        db.userProfileDao().delete(userId)
         repo.proposedTargets()
     }
 
-    @Test(expected = IllegalStateException::class)
-    fun `project throws IllegalStateException when no profile exists`(): Unit = runTest {
-        db.userProfileDao().deleteAll()
-        repo.project(2000.0, 75.0)
-    }
-
-    @Test(expected = IllegalStateException::class)
-    fun `recomputeTrendCache throws IllegalStateException when no profile exists`(): Unit = runTest {
-        db.userProfileDao().deleteAll()
-        repo.recomputeTrendCache()
-    }
-
     // -----------------------------------------------------------------------
-    // 6. Two-user isolation tests
+    // 4. Two-user isolation tests
     // -----------------------------------------------------------------------
 
     /**
@@ -384,7 +269,6 @@ class TdeeRepositoryTest {
      * Builds two [TdeeRepository] instances — one for user A, one for user B — with identical
      * data and verifies:
      *  - [currentEstimate] from A's repo equals A's direct-engine result (not contaminated by B).
-     *  - [recomputeTrendCache] for A only writes rows tagged with A's userId.
      */
     @Test
     fun `TdeeRepository scoped to user A does not include user B data in engine`() = runTest {
@@ -433,7 +317,6 @@ class TdeeRepositoryTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { userA },
             zone = zone,
@@ -444,7 +327,6 @@ class TdeeRepositoryTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { userB },
             zone = zone,
@@ -461,13 +343,6 @@ class TdeeRepositoryTest {
             "A's TDEE (${estimateA.valueKcal}) should exceed B's (${estimateB.valueKcal})",
             estimateA.valueKcal > estimateB.valueKcal,
         )
-
-        // Cache written by A's repo should only contain A's userId.
-        repoA.recomputeTrendCache()
-        val cacheA = db.weightTrendCacheDao().getAll(userA)
-        val cacheB = db.weightTrendCacheDao().getAll(userB)
-        assertTrue("Cache rows from repoA should all belong to userA", cacheA.all { it.userId == userA })
-        assertEquals("repoA cache should not write any rows for userB", 0, cacheB.size)
     }
 
     /**

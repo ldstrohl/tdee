@@ -1,6 +1,8 @@
 package com.tdee.app.addfood
 
 import androidx.room.Room
+import com.tdee.app.data.mealEntries
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.TdeeRepository
@@ -31,6 +33,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
@@ -108,7 +111,6 @@ class ParseConfirmViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -155,7 +157,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries().sortedBy { it.name }
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock)).sortedBy { it.name }
         assertEquals(2, entries.size)
 
         val eggs = entries.first { it.name == "2 eggs" }
@@ -183,7 +185,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertEquals("a", entries[0].name)
         assertEquals(100.0, entries[0].kcal, 0.001)
@@ -229,7 +231,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(1, "200")
         // Item 2: kcal blank → invalid → excluded from totals
 
-        assertEquals(300.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(300.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -242,7 +244,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(1, "200")
         // item 1 proteinG left blank → 0
 
-        assertEquals(20.0, vm.state.value.totalProteinG, 0.001)
+        assertEquals(20.0, vm.state.value.totals.proteinG, 0.001)
     }
 
     @Test
@@ -250,10 +252,10 @@ class ParseConfirmViewModelTest {
         vm.setText("apple")
         vm.parse()
         // kcal is blank → not valid
-        assertEquals(0.0, vm.state.value.totalKcal, 0.001)
-        assertEquals(0.0, vm.state.value.totalProteinG, 0.001)
-        assertEquals(0.0, vm.state.value.totalFatG, 0.001)
-        assertEquals(0.0, vm.state.value.totalCarbG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.kcal, 0.001)
+        assertEquals(0.0, vm.state.value.totals.proteinG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.fatG, 0.001)
+        assertEquals(0.0, vm.state.value.totals.carbG, 0.001)
     }
 
     // -----------------------------------------------------------------------
@@ -269,14 +271,14 @@ class ParseConfirmViewModelTest {
 
         vm.setFactor(0, "1.5")
 
-        assertEquals(150.0, vm.state.value.totalKcal, 0.001)
-        assertEquals(15.0, vm.state.value.totalProteinG, 0.001)
+        assertEquals(150.0, vm.state.value.totals.kcal, 0.001)
+        assertEquals(15.0, vm.state.value.totals.proteinG, 0.001)
         // Base (unscaled) value is preserved so the factor is re-adjustable.
         assertEquals("100", vm.state.value.items[0].kcal)
 
         // Re-adjusting the factor recomputes from the same base value (not lossy).
         vm.setFactor(0, "0.5")
-        assertEquals(50.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(50.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -289,12 +291,12 @@ class ParseConfirmViewModelTest {
 
         // Non-finite input is rejected; factor falls back to 1.0 rather than propagating Infinity
         // (which would throw JSONException in Converters.fromSavedMealItems on save).
-        assertEquals(100.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(100.0, vm.state.value.totals.kcal, 0.001)
 
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(100.0, entries[0].kcal, 0.001)
     }
 
@@ -304,7 +306,7 @@ class ParseConfirmViewModelTest {
         vm.parse()
         vm.setKcal(0, "100")
 
-        assertEquals(100.0, vm.state.value.totalKcal, 0.001)
+        assertEquals(100.0, vm.state.value.totals.kcal, 0.001)
     }
 
     @Test
@@ -320,7 +322,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         val apple = entries.first { it.name == "apple" }
         val banana = entries.first { it.name == "banana" }
         assertEquals(150.0, apple.kcal, 0.001)
@@ -343,7 +345,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         val mealIds = entries.map { it.mealId }.distinct()
         assertEquals("All entries should share one mealId", 1, mealIds.size)
@@ -364,7 +366,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         val mealIds = entries.map { it.mealId }.distinct()
         assertEquals(1, mealIds.size)
@@ -383,7 +385,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(0, "500")
         vm.saveAll()
         vm.saved.filter { it }.first()
-        val existingMealId = repo.todayFoodEntries().first().mealId!!
+        val existingMealId = repo.foodEntriesForDate(LocalDate.now(fixedClock)).first().mealId!!
 
         val appendVm = ParseConfirmViewModel(LocalHeuristicFoodParser(), repo, existingMealId)
         assertTrue(appendVm.state.value.appendMode)
@@ -395,7 +397,7 @@ class ParseConfirmViewModelTest {
         appendVm.saveAll()
         appendVm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         val mealIds = entries.map { it.mealId }.distinct()
         assertEquals("No new mealId should be created; items join the existing meal", listOf(existingMealId), mealIds)
@@ -415,7 +417,7 @@ class ParseConfirmViewModelTest {
         vm.setKcal(0, "500")
         vm.saveAll()
         vm.saved.filter { it }.first()
-        val existingMealId = repo.todayFoodEntries().first().mealId!!
+        val existingMealId = repo.foodEntriesForDate(LocalDate.now(fixedClock)).first().mealId!!
         repo.softDeleteMeal(existingMealId)
 
         val appendVm = ParseConfirmViewModel(LocalHeuristicFoodParser(), repo, existingMealId)
@@ -449,7 +451,7 @@ class ParseConfirmViewModelTest {
         vm.saveAllIndividually()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         assertTrue(entries.all { it.mealId == null && it.mealName == null })
     }
@@ -468,7 +470,7 @@ class ParseConfirmViewModelTest {
         vm.saveAllIndividually()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertEquals("a", entries[0].name)
         assertNull(entries[0].mealId)
@@ -483,7 +485,7 @@ class ParseConfirmViewModelTest {
         vm.saveAllIndividually()
 
         assertFalse(vm.saved.value)
-        assertEquals(0, repo.todayFoodEntries().size)
+        assertEquals(0, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
     }
 
     // -----------------------------------------------------------------------
@@ -500,7 +502,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll("Lunch")
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         assertTrue(entries.all { it.mealName == "Lunch" })
     }
@@ -514,7 +516,7 @@ class ParseConfirmViewModelTest {
         vm.saveAll("   ")
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertNull(entries[0].mealName)
     }
@@ -534,7 +536,7 @@ class ParseConfirmViewModelTest {
         vm.saved.filter { it }.first()
 
         // Group was added to today's log
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(2, entries.size)
         assertTrue(entries.all { it.mealName == "Breakfast" })
 
@@ -545,44 +547,23 @@ class ParseConfirmViewModelTest {
     }
 
     // -----------------------------------------------------------------------
-    // saveAsMeal / saveMealAndAdd surface mealSaveError on blank name / no items
+    // saveMealAndAdd surfaces mealSaveError on blank name / no items
     // -----------------------------------------------------------------------
 
     @Test
-    fun `saveAsMeal with blank name sets mealSaveError and does not save`() = runTest {
+    fun `a double tap on save logs the items once`() = runTest {
         vm.setText("apple")
         vm.parse()
         vm.setKcal(0, "95")
 
-        vm.saveAsMeal("   ")
+        vm.saveMealAndAdd("Snack")
+        vm.saveMealAndAdd("Snack")
+        vm.saveAll()
+        vm.saved.filter { it }.first()
+        testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals("Enter a meal name before saving.", vm.state.value.mealSaveError)
-        assertTrue(repo.observeSavedMeals().first().isEmpty())
-    }
-
-    @Test
-    fun `saveAsMeal with no valid items sets mealSaveError and does not save`() = runTest {
-        vm.setText("apple")
-        vm.parse()
-        // kcal left blank -> no valid items.
-
-        vm.saveAsMeal("Snack")
-
-        assertEquals("Add at least one item before saving.", vm.state.value.mealSaveError)
-        assertTrue(repo.observeSavedMeals().first().isEmpty())
-    }
-
-    @Test
-    fun `saveAsMeal success clears a prior mealSaveError`() = runTest {
-        vm.setText("apple")
-        vm.parse()
-        vm.saveAsMeal("Snack") // fails: no valid items yet
-
-        vm.setKcal(0, "95")
-        vm.saveAsMeal("Snack")
-        vm.mealSaved.filter { it }.first()
-
-        assertNull(vm.state.value.mealSaveError)
+        assertEquals(1, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
+        assertEquals(1, repo.observeSavedMeals().first().size)
     }
 
     @Test
@@ -595,7 +576,7 @@ class ParseConfirmViewModelTest {
 
         assertEquals("Enter a meal name before saving.", vm.state.value.mealSaveError)
         assertTrue(repo.observeSavedMeals().first().isEmpty())
-        assertEquals(0, repo.todayFoodEntries().size)
+        assertEquals(0, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
     }
 
     @Test
@@ -608,7 +589,7 @@ class ParseConfirmViewModelTest {
 
         assertEquals("Add at least one item before saving.", vm.state.value.mealSaveError)
         assertTrue(repo.observeSavedMeals().first().isEmpty())
-        assertEquals(0, repo.todayFoodEntries().size)
+        assertEquals(0, repo.foodEntriesForDate(LocalDate.now(fixedClock)).size)
     }
 
     // -----------------------------------------------------------------------

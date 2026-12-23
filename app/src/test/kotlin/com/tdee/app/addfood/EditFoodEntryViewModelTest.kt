@@ -1,6 +1,8 @@
 package com.tdee.app.addfood
 
 import androidx.room.Room
+import com.tdee.app.data.addFood
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.TdeeRepository
@@ -89,7 +91,6 @@ class EditFoodEntryViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,

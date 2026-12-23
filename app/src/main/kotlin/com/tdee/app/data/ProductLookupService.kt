@@ -2,7 +2,8 @@ package com.tdee.app.data
 
 import com.tdee.app.addfood.FoodParser
 import com.tdee.app.addfood.ParseResult
-import com.tdee.app.addfood.ParsedFoodItem
+import com.tdee.app.ui.formatFactor
+import com.tdee.domain.Macro
 
 /**
  * Wraps [OpenFoodFactsClient] with LLM gap-filling: Open Food Facts is crowd-sourced, so a
@@ -31,26 +32,26 @@ class ProductLookupService(
 }
 
 /** A short factual prompt: name, serving basis, and every macro OFF already supplied. */
-private fun describe(item: ParsedFoodItem, gaps: Set<Macro>): String {
-    val parts = mutableListOf("${item.name}, ${servingBasis(item)}, ${formatG(item.kcal)} kcal")
-    if (Macro.PROTEIN !in gaps) parts += "${formatG(item.proteinG)} g protein"
-    if (Macro.FAT !in gaps) parts += "${formatG(item.fatG)} g fat"
-    if (Macro.CARB !in gaps) parts += "${formatG(item.carbG)} g carbohydrate"
+private fun describe(item: FoodItem, gaps: Set<Macro>): String {
+    val parts = mutableListOf("${item.name}, ${servingBasis(item)}, ${formatFactor(item.kcal)} kcal")
+    if (Macro.PROTEIN !in gaps) parts += "${formatFactor(item.proteinG)} g protein"
+    if (Macro.FAT !in gaps) parts += "${formatFactor(item.fatG)} g fat"
+    if (Macro.CARB !in gaps) parts += "${formatFactor(item.carbG)} g carbohydrate"
     return parts.joinToString(", ")
 }
 
-private fun servingBasis(item: ParsedFoodItem): String =
-    if (item.unit == "serving" && item.grams != null) "one ${formatG(item.grams)} g serving" else "100 g"
-
-private fun formatG(value: Double): String =
-    if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
+private fun servingBasis(item: FoodItem): String = when (item.grams) {
+    null -> "one serving"
+    100.0 -> "100 g"
+    else -> "one ${formatFactor(item.grams)} g serving"
+}
 
 /**
  * Fills only the fields named in [gaps] with the corresponding value from [from], rejecting
  * non-finite or non-positive estimates. Every other field — including OFF-supplied macros, kcal,
- * name, grams, unit and displayQuantity — is left untouched.
+ * name and grams, is left untouched.
  */
-internal fun ParsedFoodItem.fillGaps(from: ParsedFoodItem, gaps: Set<Macro>): ParsedFoodItem {
+internal fun FoodItem.fillGaps(from: FoodItem, gaps: Set<Macro>): FoodItem {
     fun estimate(value: Double): Double? = value.takeIf { it.isFinite() && it > 0.0 }
 
     var result = this

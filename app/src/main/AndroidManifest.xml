@@ -7,7 +7,7 @@
     <!-- Health Connect: read body weight. -->
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
 
-    <!-- Lets us detect / launch the Health Connect app (alpha11 routes through it). -->
+    <!-- Lets us detect / launch the Health Connect app. -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
     </queries>

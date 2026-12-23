@@ -11,15 +11,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,13 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tdee.app.ui.Hint
+import com.tdee.app.ui.LogToDayDialogs
 import com.tdee.app.ui.MealMultiplierDialog
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
+import com.tdee.app.ui.ScreenHeader
+import com.tdee.app.ui.formatDate
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditMealScreen(
     viewModel: EditMealViewModel,
@@ -46,12 +40,10 @@ fun EditMealScreen(
 ) {
     val entries by viewModel.entries.collectAsState()
     val loggedToDate by viewModel.loggedToDate.collectAsState()
-    val today = remember { LocalDate.now() }
 
     var scalingMeal by remember { mutableStateOf(false) }
     var scalingItemId by remember { mutableStateOf<Long?>(null) }
-    var showLogDatePicker by remember { mutableStateOf(false) }
-    var logTargetDate by remember { mutableStateOf<LocalDate?>(null) }
+    var loggingToDay by remember { mutableStateOf(false) }
 
     if (scalingMeal) {
         MealMultiplierDialog(
@@ -59,49 +51,17 @@ fun EditMealScreen(
             onDismiss = { scalingMeal = false },
         )
     }
-    if (scalingItemId != null) {
-        val id = scalingItemId!!
+    scalingItemId?.let { id ->
         MealMultiplierDialog(
             onConfirm = { factor -> viewModel.scaleItem(id, factor); scalingItemId = null },
             onDismiss = { scalingItemId = null },
         )
     }
 
-    if (showLogDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    val date = Instant.ofEpochMilli(utcTimeMillis)
-                        .atZone(ZoneOffset.UTC).toLocalDate()
-                    return !date.isAfter(today)
-                }
-            },
-        )
-        DatePickerDialog(
-            onDismissRequest = { showLogDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        logTargetDate = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneOffset.UTC).toLocalDate()
-                        showLogDatePicker = false
-                    }
-                }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogDatePicker = false }) { Text("Cancel") }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-
-    if (logTargetDate != null) {
-        val date = logTargetDate!!
-        MealMultiplierDialog(
-            onConfirm = { factor -> viewModel.logToDate(date, factor); logTargetDate = null },
-            onDismiss = { logTargetDate = null },
+    if (loggingToDay) {
+        LogToDayDialogs(
+            onLog = { date, factor -> viewModel.logToDate(date, factor); loggingToDay = false },
+            onDismiss = { loggingToDay = false },
         )
     }
 
@@ -113,20 +73,7 @@ fun EditMealScreen(
             .padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                entries.firstOrNull()?.mealName ?: "Meal",
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ScreenHeader(entries.firstOrNull()?.mealName ?: "Meal", onBack)
 
         Text(
             "%,d kcal".format(entries.sumOf { it.kcal }.toInt()),
@@ -136,15 +83,11 @@ fun EditMealScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { scalingMeal = true }) { Text("Scale meal") }
-            TextButton(onClick = { showLogDatePicker = true }) { Text("Log to another day") }
+            TextButton(onClick = { loggingToDay = true }) { Text("Log to another day") }
             TextButton(onClick = onAddItems) { Text("Add items") }
         }
         loggedToDate?.let {
-            Text(
-                "Logged to " + it.format(DateTimeFormatter.ofPattern("MMM d, yyyy")),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Hint("Logged to " + formatDate(it))
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -166,11 +109,7 @@ fun EditMealScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                "%,d kcal".format(entry.kcal.toInt()),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Hint("%,d kcal".format(entry.kcal.toInt()))
                         }
                         TextButton(onClick = { scalingItemId = entry.id }) { Text("Scale") }
                     }

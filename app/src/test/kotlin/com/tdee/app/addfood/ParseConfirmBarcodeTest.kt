@@ -1,9 +1,11 @@
 package com.tdee.app.addfood
 
+import com.tdee.app.data.FoodItem
 import androidx.room.Room
+import com.tdee.app.data.foodEntriesForDate
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
-import com.tdee.app.data.Macro
+import com.tdee.domain.Macro
 import com.tdee.app.data.OpenFoodFactsClient
 import com.tdee.app.data.ProductLookupService
 import com.tdee.app.data.TdeeRepository
@@ -34,6 +36,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
@@ -75,16 +78,13 @@ class ParseConfirmBarcodeTest {
     private val gapFillParser = RecordingParser(
         ParseResult.Success(
             listOf(
-                ParsedFoodItem(
+                FoodItem(
                     name = "LLM guess",
-                    displayQuantity = 100.0,
-                    unit = "g",
                     grams = 100.0,
                     kcal = 999.0,
                     proteinG = 999.0,
                     fatG = 12.5,
                     carbG = 999.0,
-                    needsConfirmation = true,
                 ),
             ),
         ),
@@ -139,7 +139,6 @@ class ParseConfirmBarcodeTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -235,7 +234,7 @@ class ParseConfirmBarcodeTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertEquals("Pringles Original Potato Crisps", entries[0].name)
         assertEquals(150.0, entries[0].kcal, 0.001)
@@ -332,7 +331,7 @@ class ParseConfirmBarcodeTest {
         vm.saveAll()
         vm.saved.filter { it }.first()
 
-        val entries = repo.todayFoodEntries()
+        val entries = repo.foodEntriesForDate(LocalDate.now(fixedClock))
         assertEquals(1, entries.size)
         assertEquals(300.0, entries[0].kcal, 0.001)
     }

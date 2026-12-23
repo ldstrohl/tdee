@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.tdee.app.ui.theme.LocalChartColors
 import java.time.LocalDate
@@ -130,7 +131,7 @@ fun ChartDetailScreen(
     val state by viewModel.state.collectAsState()
     val transform = remember(type) { ChartTransformState() }
     val chartColors = LocalChartColors.current
-    val textMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer()
     var plotWidthPx by remember { mutableFloatStateOf(1f) }
 
     val title = when (type) {
@@ -170,24 +171,10 @@ fun ChartDetailScreen(
             }
         } else {
             // Range pills (reuse the same range state as Insights)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                when (type) {
-                    ChartType.TREND -> ChartRange.values().forEach { r ->
-                        Pill(r.label, r == state.selectedRange) {
-                            viewModel.setRange(r); transform.reset()
-                        }
-                    }
-                    ChartType.EXPENDITURE -> ChartRange.values().forEach { r ->
-                        Pill(r.label, r == state.expenditureRange) {
-                            viewModel.setExpenditureRange(r); transform.reset()
-                        }
-                    }
-                    else -> {}
-                }
+            val isTrend = type == ChartType.TREND
+            RangePills(if (isTrend) state.selectedRange else state.expenditureRange) {
+                if (isTrend) viewModel.setRange(it) else viewModel.setExpenditureRange(it)
+                transform.reset()
             }
 
             // Prediction toggle on its own row (TREND only), matching the inline panel's look.
@@ -207,7 +194,6 @@ fun ChartDetailScreen(
                 val hasData = when (type) {
                     ChartType.TREND -> state.visiblePoints.size >= 2
                     ChartType.EXPENDITURE -> state.visibleExpenditurePoints.size >= 2
-                    else -> false
                 }
                 if (!hasData) {
                     Text(
@@ -255,7 +241,6 @@ fun ChartDetailScreen(
                                     xDomain = win,
                                 )
                             }
-                            else -> {}
                         }
                     }
                 }

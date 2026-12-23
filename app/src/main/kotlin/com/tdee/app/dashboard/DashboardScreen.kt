@@ -13,14 +13,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,12 +30,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tdee.app.data.FoodEntryEntity
 import com.tdee.app.insights.ChartType
-import java.time.Instant
+import com.tdee.app.ui.Hint
+import com.tdee.app.ui.PastDatePickerDialog
+import com.tdee.app.ui.label
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
@@ -74,38 +69,12 @@ fun DashboardScreen(
 
     var showDatePicker by remember { mutableStateOf(false) }
 
-    // DatePickerState requires epoch-millis in UTC; initialise from current selectedDate.
-    val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = selectedDate
-            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                val date = Instant.ofEpochMilli(utcTimeMillis)
-                    .atZone(ZoneOffset.UTC).toLocalDate()
-                return !date.isAfter(today)
-            }
-        },
-    )
-
     if (showDatePicker) {
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        val picked = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneOffset.UTC).toLocalDate()
-                        viewModel.setSelectedDate(picked)
-                    }
-                    showDatePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        PastDatePickerDialog(
+            onPick = { viewModel.setSelectedDate(it); showDatePicker = false },
+            onDismiss = { showDatePicker = false },
+            initialDate = selectedDate,
+        )
     }
 
     Column(
@@ -181,20 +150,12 @@ fun DashboardScreen(
         // Food list for the selected day — reactive, updates immediately on add/delete.
         TodayFoodSection(
             foods = dayFoods,
+            viewModel = viewModel,
             onLogText = { onLogText(selectedDate) },
-            onDelete = { viewModel.deleteFood(it) },
-            onDeleteMeal = { viewModel.deleteMeal(it) },
             onEditFood = onEditFood,
-            onSaveMeal = { mealId, name -> viewModel.saveMealFromGroup(mealId, name) },
-            onSaveEntry = { entryId, name -> viewModel.saveMealFromEntry(entryId, name) },
-            onRenameMeal = { mealId, name -> viewModel.renameMeal(mealId, name) },
-            onRenameEntry = { entryId, name -> viewModel.renameFood(entryId, name) },
             onSavedMeals = { onSavedMeals(selectedDate) },
             onSearchMeals = { onSearchMeals(selectedDate) },
-            onPrevDay = { viewModel.prevDay() },
-            onNextDay = { viewModel.nextDay() },
             onEditMeal = onEditMeal,
-            onLogMealToDate = { mealId, date, factor -> viewModel.logMealToDate(mealId, date, factor) },
         )
 
         // Weight logging entry point
@@ -221,55 +182,23 @@ private fun LoadedContent(
     dateLabel: String,
     onOpenChart: (ChartType) -> Unit,
 ) {
-    // Weekly "check-in due" nudge — a clear banner that opens the check-in screen.
     if (s.checkinDue) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Check-in due", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Review your TDEE and update targets.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = onCheckin) { Text("Check in") }
-            }
-        }
+        Nudge("Check-in due", "Review your TDEE and update targets.", "Check in", onCheckin)
     }
 
-    // Weigh-in reminder — stateless nudge, only shown when the last weigh-in is stale or missing.
+    // Weigh-in reminder: only when the last weigh-in is stale or missing.
     val daysSince = s.daysSinceLastWeighIn
     if (daysSince == null || daysSince > 3) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Weigh-in reminder", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = if (daysSince == null) {
-                            "Log a weigh-in to start your trend"
-                        } else {
-                            "No weigh-in for $daysSince days — logging one keeps your trend sharp"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = onAddWeight) { Text("Log weight") }
-            }
-        }
+        Nudge(
+            title = "Weigh-in reminder",
+            text = if (daysSince == null) {
+                "Log a weigh-in to start your trend"
+            } else {
+                "No weigh-in for $daysSince days — logging one keeps your trend sharp"
+            },
+            action = "Log weight",
+            onAction = onAddWeight,
+        )
     }
 
     // TDEE card
@@ -291,7 +220,7 @@ private fun LoadedContent(
                     )
                 }
             }
-            Text("TDEE · ${s.tdeeMethod.name.lowercase().replaceFirstChar { it.uppercaseChar() }}",
+            Text("TDEE · ${s.tdeeMethod.label()}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -309,23 +238,13 @@ private fun LoadedContent(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(dateLabel, style = MaterialTheme.typography.titleMedium)
-            val consumed = s.todayConsumedKcal
-            if (consumed != null) {
-                Text(
-                    text = "%,d / %,d kcal".format(consumed, s.calorieTargetKcal),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            } else {
-                Text(
-                    text = "Target: %,d kcal".format(s.calorieTargetKcal),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "No food logged yet",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            val target = s.targets.calorieTargetKcal.toInt()
+            Text(
+                if (s.hasFood) "%,d / %,d kcal".format(s.consumed.kcal.toInt(), target)
+                else "Target: %,d kcal".format(target),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (!s.hasFood) Hint("No food logged yet")
         }
     }
 
@@ -333,36 +252,40 @@ private fun LoadedContent(
     Card(modifier = Modifier.fillMaxWidth().clickable { onOpenChart(ChartType.MACROS) }) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Macros", style = MaterialTheme.typography.titleMedium)
-            MacroRow(
-                label = "Protein",
-                consumed = s.consumedTotals.proteinG,
-                target = s.macroTargets.proteinG.toInt(),
-                unit = "g",
-            )
-            MacroRow(
-                label = "Fat",
-                consumed = s.consumedTotals.fatG,
-                target = s.macroTargets.fatG.toInt(),
-                unit = "g",
-            )
-            MacroRow(
-                label = "Carbs",
-                consumed = s.consumedTotals.carbG,
-                target = s.macroTargets.carbG.toInt(),
-                unit = "g",
-            )
+            MacroRow("Protein", s.consumed.proteinG, s.targets.proteinG)
+            MacroRow("Fat", s.consumed.fatG, s.targets.fatG)
+            MacroRow("Carbs", s.consumed.carbG, s.targets.carbG)
+        }
+    }
+}
+
+/** A card that asks the user to do something, with a button that opens the right screen. */
+@Composable
+private fun Nudge(title: String, text: String, action: String, onAction: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Hint(text)
+            }
+            TextButton(onClick = onAction) { Text(action) }
         }
     }
 }
 
 @Composable
-private fun MacroRow(label: String, consumed: Int, target: Int, unit: String) {
+private fun MacroRow(label: String, consumedG: Double, targetG: Double) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text("%d / %d %s".format(consumed, target, unit), style = MaterialTheme.typography.bodyMedium)
+        Text("%d / %d g".format(consumedG.toInt(), targetG.toInt()), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -373,20 +296,12 @@ private fun MacroRow(label: String, consumed: Int, target: Int, unit: String) {
 @Composable
 private fun TodayFoodSection(
     foods: List<FoodEntryEntity>,
+    viewModel: DashboardViewModel,
     onLogText: () -> Unit,
-    onDelete: (Long) -> Unit,
-    onDeleteMeal: (String) -> Unit,
     onEditFood: (Long) -> Unit,
-    onSaveMeal: (mealId: String, name: String) -> Unit,
-    onSaveEntry: (entryId: Long, name: String) -> Unit,
-    onRenameMeal: (mealId: String, name: String) -> Unit,
-    onRenameEntry: (entryId: Long, name: String) -> Unit,
     onSavedMeals: () -> Unit,
     onSearchMeals: () -> Unit,
-    onPrevDay: () -> Unit,
-    onNextDay: () -> Unit,
     onEditMeal: (String) -> Unit,
-    onLogMealToDate: (mealId: String, date: LocalDate, factor: Double) -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -397,8 +312,8 @@ private fun TodayFoodSection(
                     onDragStart = { totalDrag = 0f },
                     onDragEnd = {
                         val threshold = 80.dp.toPx()
-                        if (totalDrag > threshold) onPrevDay()
-                        else if (totalDrag < -threshold) onNextDay()
+                        if (totalDrag > threshold) viewModel.prevDay()
+                        else if (totalDrag < -threshold) viewModel.nextDay()
                         totalDrag = 0f
                     },
                     onDragCancel = { totalDrag = 0f },
@@ -424,18 +339,7 @@ private fun TodayFoodSection(
                 TextButton(onClick = onSavedMeals) { Text("Saved meals") }
             }
 
-            FoodEntryList(
-                foods = foods,
-                onEditFood = onEditFood,
-                onDeleteEntry = onDelete,
-                onDeleteMeal = onDeleteMeal,
-                onSaveMeal = onSaveMeal,
-                onSaveEntry = onSaveEntry,
-                onRenameMeal = onRenameMeal,
-                onRenameEntry = onRenameEntry,
-                onEditMeal = onEditMeal,
-                onLogMealToDate = onLogMealToDate,
-            )
+            FoodEntryList(foods, viewModel, onEditFood = onEditFood, onEditMeal = onEditMeal)
         }
     }
 }

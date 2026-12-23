@@ -1,6 +1,8 @@
 package com.tdee.app.addfood
 
 import android.util.Base64
+import com.tdee.app.data.FoodItem
+import com.tdee.app.data.JSON_MEDIA
 import com.tdee.app.data.LlmProvider
 import com.tdee.app.data.LlmSettings
 import okhttp3.OkHttpClient
@@ -63,40 +65,49 @@ class LlmFoodParser(
 // Adapters
 // ---------------------------------------------------------------------------
 
-/** One provider's request shape + response extraction. Visible for MockWebServer tests. */
-internal interface LlmAdapter {
-    suspend fun parse(text: String, model: String, apiKey: String, imageJpeg: ByteArray? = null): ParseResult
+/** One provider's request shape and response envelope. Visible for MockWebServer tests. */
+internal abstract class LlmAdapter(private val client: OkHttpClient) {
+
+    suspend fun parse(text: String, model: String, apiKey: String, imageJpeg: ByteArray? = null): ParseResult {
+        val prompt = if (imageJpeg != null) LABEL_SYSTEM_PROMPT else SYSTEM_PROMPT
+        val image = imageJpeg?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val request = endpoint(model, apiKey)
+            .post(body(model, prompt, userText(text, imageJpeg), image).toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return when (val outcome = executeWithRetry(client, request, "the meal parser")) {
+            is HttpOutcome.Error -> outcome.failure
+            is HttpOutcome.Body -> try {
+                parseItems(answer(JSONObject(outcome.text)))
+            } catch (_: JSONException) {
+                badResponse()
+            }
+        }
+    }
+
+    /** URL and auth headers. */
+    protected abstract fun endpoint(model: String, apiKey: String): Request.Builder
+
+    protected abstract fun body(model: String, prompt: String, text: String, imageBase64: String?): JSONObject
+
+    /** The model's text inside the provider envelope [json]. */
+    protected abstract fun answer(json: JSONObject): String
 }
 
-internal class GeminiAdapter(
-    private val client: OkHttpClient,
-    private val baseUrl: String,
-) : LlmAdapter {
+internal class GeminiAdapter(client: OkHttpClient, private val baseUrl: String) : LlmAdapter(client) {
 
-    override suspend fun parse(text: String, model: String, apiKey: String, imageJpeg: ByteArray?): ParseResult {
-        val systemPrompt = if (imageJpeg != null) LABEL_SYSTEM_PROMPT else SYSTEM_PROMPT
-        val userText = userText(text, imageJpeg)
-        val parts = JSONArray().put(JSONObject().put("text", userText))
-        if (imageJpeg != null) {
-            parts.put(
-                JSONObject().put(
-                    "inlineData",
-                    JSONObject()
-                        .put("mimeType", "image/jpeg")
-                        .put("data", base64(imageJpeg)),
-                ),
-            )
+    override fun endpoint(model: String, apiKey: String) = Request.Builder()
+        .url("${baseUrl.trimEnd('/')}/v1beta/models/$model:generateContent")
+        .header("x-goog-api-key", apiKey)
+
+    override fun body(model: String, prompt: String, text: String, imageBase64: String?): JSONObject {
+        val parts = JSONArray().put(JSONObject().put("text", text))
+        if (imageBase64 != null) {
+            val data = JSONObject().put("mimeType", "image/jpeg").put("data", imageBase64)
+            parts.put(JSONObject().put("inlineData", data))
         }
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("parts", parts),
-                ),
-            )
+        return JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put(
                 "generationConfig",
                 JSONObject()
@@ -104,159 +115,81 @@ internal class GeminiAdapter(
                     .put("responseMimeType", "application/json")
                     .put("responseSchema", geminiResponseSchema()),
             )
-            .toString()
-
-        val request = Request.Builder()
-            .url("${baseUrl.trimEnd('/')}/v1beta/models/$model:generateContent")
-            .header("x-goog-api-key", apiKey)
-            .post(body.toRequestBody(JSON_MEDIA))
-            .build()
-
-        return when (val outcome = executeWithRetry(client, request, "the meal parser")) {
-            is HttpOutcome.Error -> outcome.failure
-            is HttpOutcome.Body -> extractInner(outcome.text) { json ->
-                json.getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
-                    .getString("text")
-            }
-        }
     }
+
+    override fun answer(json: JSONObject): String =
+        json.getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+            .getString("text")
 }
 
-internal class OpenAiAdapter(
-    private val client: OkHttpClient,
-    private val url: String,
-) : LlmAdapter {
+internal class OpenAiAdapter(client: OkHttpClient, private val url: String) : LlmAdapter(client) {
 
-    override suspend fun parse(text: String, model: String, apiKey: String, imageJpeg: ByteArray?): ParseResult {
-        val systemPrompt = if (imageJpeg != null) LABEL_SYSTEM_PROMPT else SYSTEM_PROMPT
-        val userText = userText(text, imageJpeg)
-        val userContent: Any = if (imageJpeg != null) {
+    override fun endpoint(model: String, apiKey: String) =
+        Request.Builder().url(url).header("Authorization", "Bearer $apiKey")
+
+    override fun body(model: String, prompt: String, text: String, imageBase64: String?): JSONObject {
+        val content: Any = if (imageBase64 == null) text else {
+            val image = JSONObject().put("url", "data:image/jpeg;base64,$imageBase64")
             JSONArray()
-                .put(JSONObject().put("type", "text").put("text", userText))
-                .put(
-                    JSONObject()
-                        .put("type", "image_url")
-                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,${base64(imageJpeg)}")),
-                )
-        } else {
-            userText
+                .put(JSONObject().put("type", "text").put("text", text))
+                .put(JSONObject().put("type", "image_url").put("image_url", image))
         }
-        val body = JSONObject()
+        return JSONObject()
             .put("model", model)
-            .put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", systemPrompt))
-                    .put(JSONObject().put("role", "user").put("content", userContent)),
-            )
+            .put("messages", JSONArray().put(message("system", prompt)).put(message("user", content)))
             .put("temperature", 0)
             .put("response_format", JSONObject().put("type", "json_object"))
-            .toString()
-
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $apiKey")
-            .post(body.toRequestBody(JSON_MEDIA))
-            .build()
-
-        return when (val outcome = executeWithRetry(client, request, "the meal parser")) {
-            is HttpOutcome.Error -> outcome.failure
-            is HttpOutcome.Body -> extractInner(outcome.text) { json ->
-                json.getJSONArray("choices").getJSONObject(0)
-                    .getJSONObject("message").getString("content")
-            }
-        }
     }
+
+    override fun answer(json: JSONObject): String =
+        json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
 }
 
-internal class AnthropicAdapter(
-    private val client: OkHttpClient,
-    private val url: String,
-) : LlmAdapter {
+internal class AnthropicAdapter(client: OkHttpClient, private val url: String) : LlmAdapter(client) {
 
-    override suspend fun parse(text: String, model: String, apiKey: String, imageJpeg: ByteArray?): ParseResult {
-        val systemPrompt = if (imageJpeg != null) LABEL_SYSTEM_PROMPT else SYSTEM_PROMPT
-        val userText = userText(text, imageJpeg)
-        val userContent: Any = if (imageJpeg != null) {
+    override fun endpoint(model: String, apiKey: String) =
+        Request.Builder().url(url).header("x-api-key", apiKey).header("anthropic-version", "2023-06-01")
+
+    override fun body(model: String, prompt: String, text: String, imageBase64: String?): JSONObject {
+        val content: Any = if (imageBase64 == null) text else {
+            val source = JSONObject()
+                .put("type", "base64").put("media_type", "image/jpeg").put("data", imageBase64)
             JSONArray()
-                .put(
-                    JSONObject()
-                        .put("type", "image")
-                        .put(
-                            "source",
-                            JSONObject()
-                                .put("type", "base64")
-                                .put("media_type", "image/jpeg")
-                                .put("data", base64(imageJpeg)),
-                        ),
-                )
-                .put(JSONObject().put("type", "text").put("text", userText))
-        } else {
-            userText
+                .put(JSONObject().put("type", "image").put("source", source))
+                .put(JSONObject().put("type", "text").put("text", text))
         }
-        val body = JSONObject()
+        return JSONObject()
             .put("model", model)
             .put("max_tokens", 4096)
             .put("temperature", 0)
-            .put("system", systemPrompt)
-            .put(
-                "messages",
-                JSONArray().put(JSONObject().put("role", "user").put("content", userContent)),
-            )
-            .toString()
-
-        val request = Request.Builder()
-            .url(url)
-            .header("x-api-key", apiKey)
-            .header("anthropic-version", "2023-06-01")
-            .post(body.toRequestBody(JSON_MEDIA))
-            .build()
-
-        return when (val outcome = executeWithRetry(client, request, "the meal parser")) {
-            is HttpOutcome.Error -> outcome.failure
-            is HttpOutcome.Body -> extractInner(outcome.text) { json ->
-                json.getJSONArray("content").getJSONObject(0).getString("text")
-            }
-        }
+            .put("system", prompt)
+            .put("messages", JSONArray().put(message("user", content)))
     }
+
+    override fun answer(json: JSONObject): String =
+        json.getJSONArray("content").getJSONObject(0).getString("text")
 }
+
+private fun message(role: String, content: Any) = JSONObject().put("role", role).put("content", content)
 
 /** Text sent alongside an image part; providers dislike an empty user turn. */
 private fun userText(text: String, imageJpeg: ByteArray?): String =
     if (imageJpeg != null && text.isBlank()) "Read this nutrition label." else text
 
-private fun base64(bytes: ByteArray): String =
-    Base64.encodeToString(bytes, Base64.NO_WRAP)
-
-/**
- * Pulls the model's JSON text out of a provider envelope via [innerText], then parses it into
- * [ParsedFoodItem]s. Any structural problem (bad envelope, non-JSON content, missing `items`) maps
- * to [ParseErrorKind.BAD_RESPONSE].
- */
-private inline fun extractInner(envelope: String, innerText: (JSONObject) -> String): ParseResult =
-    try {
-        val inner = innerText(JSONObject(envelope))
-        parseItems(inner)
-    } catch (_: JSONException) {
-        badResponse()
-    }
-
+/** Reads the model's JSON text. Throws [JSONException] when it is not of the requested form. */
 private fun parseItems(jsonText: String): ParseResult {
     val obj = JSONObject(extractJsonObject(jsonText))
     val items = obj.optJSONArray("items") ?: return badResponse()
     val parsed = (0 until items.length()).map { i ->
         val o = items.getJSONObject(i)
-        ParsedFoodItem(
+        FoodItem(
             name = o.getString("name"),
-            displayQuantity = o.optDouble("displayQuantity", 0.0),
-            unit = o.optString("unit"),
-            grams = if (o.has("grams") && !o.isNull("grams")) o.getDouble("grams") else null,
             kcal = o.optDouble("kcal", 0.0),
             proteinG = o.optDouble("proteinG", 0.0),
             fatG = o.optDouble("fatG", 0.0),
             carbG = o.optDouble("carbG", 0.0),
-            needsConfirmation = true,
+            grams = if (o.has("grams") && !o.isNull("grams")) o.getDouble("grams") else null,
         )
     }
     val mealName = obj.optString("mealName").takeIf { it.isNotBlank() }

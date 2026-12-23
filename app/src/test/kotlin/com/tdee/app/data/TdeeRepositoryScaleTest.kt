@@ -53,7 +53,6 @@ class TdeeRepositoryScaleTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -74,8 +73,8 @@ class TdeeRepositoryScaleTest {
     fun `scaleMeal multiplies macros and grams of every row in the meal`() = runTest {
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0),
-                NewFoodItem("Banana", 200.0, 2.0, 4.0, 40.0, 120.0),
+                FoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0),
+                FoodItem("Banana", 200.0, 2.0, 4.0, 40.0, 120.0),
             )
         )
         val before = db.foodEntryDao().getByMeal(userId, mealId)
@@ -99,8 +98,8 @@ class TdeeRepositoryScaleTest {
 
     @Test
     fun `scaleMeal does not touch entries from other meals or standalone`() = runTest {
-        val mealId1 = repo.addFoodGroup(listOf(NewFoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0)))
-        val mealId2 = repo.addFoodGroup(listOf(NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, 120.0)))
+        val mealId1 = repo.addFoodGroup(listOf(FoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0)))
+        val mealId2 = repo.addFoodGroup(listOf(FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, 120.0)))
         repo.addFood(
             name = "Standalone", kcal = 50.0, proteinG = 1.0, fatG = 1.0, carbG = 5.0, grams = 10.0,
         )
@@ -117,7 +116,7 @@ class TdeeRepositoryScaleTest {
 
     @Test
     fun `scaleMeal with factor 1_0 leaves values unchanged`() = runTest {
-        val mealId = repo.addFoodGroup(listOf(NewFoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0)))
+        val mealId = repo.addFoodGroup(listOf(FoodItem("Apple", 100.0, 1.0, 2.0, 20.0, 150.0)))
         val before = db.foodEntryDao().getByMeal(userId, mealId).first()
 
         repo.scaleMeal(mealId, 1.0)

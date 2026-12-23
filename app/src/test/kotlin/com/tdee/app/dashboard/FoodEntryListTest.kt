@@ -1,5 +1,6 @@
 package com.tdee.app.dashboard
 
+import com.tdee.app.ui.formatFactor
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

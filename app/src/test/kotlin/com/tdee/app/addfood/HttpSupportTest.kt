@@ -4,7 +4,13 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.time.Duration
+import com.tdee.app.data.send
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -120,6 +126,17 @@ class HttpSupportTest {
         val failure = (outcome as HttpOutcome.Error).failure
         assertEquals(ParseErrorKind.NETWORK, failure.kind)
         assertEquals("Couldn't reach the meal parser — try again.", failure.message)
+    }
+
+    @Test
+    fun `cancelling the coroutine cancels the call`() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val client = OkHttpClient()
+        val job = launch(Dispatchers.IO) { client.send(Request.Builder().url(server.url("/")).build()) }
+        server.takeRequest()
+
+        withTimeout(2_000) { job.cancelAndJoin() }
+        withTimeout(2_000) { while (client.dispatcher.runningCallsCount() > 0) delay(10) }
     }
 
     // -----------------------------------------------------------------------

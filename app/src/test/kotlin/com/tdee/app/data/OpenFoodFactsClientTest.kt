@@ -1,5 +1,6 @@
 package com.tdee.app.data
 
+import com.tdee.domain.Macro
 import com.tdee.app.addfood.ParseErrorKind
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -203,9 +204,6 @@ class OpenFoodFactsClientTest {
         assertEquals(0.98, found.item.proteinG, 0.001)
         assertEquals(16.0, found.item.carbG, 0.001)
         assertEquals(28.0, found.item.grams)
-        assertEquals(1.0, found.item.displayQuantity, 0.001)
-        assertEquals("serving", found.item.unit)
-        assertTrue(found.item.needsConfirmation)
         assertTrue("expected no gaps, got ${found.gaps}", found.gaps.isEmpty())
     }
 
@@ -218,8 +216,6 @@ class OpenFoodFactsClientTest {
         val found = result as ProductLookup.Found
         assertEquals("Nutella", found.item.name)
         assertEquals(100.0, found.item.grams)
-        assertEquals(100.0, found.item.displayQuantity, 0.001)
-        assertEquals("g", found.item.unit)
         assertEquals(539.0, found.item.kcal, 0.001)
     }
 
@@ -232,7 +228,6 @@ class OpenFoodFactsClientTest {
         val found = result as ProductLookup.Found
         assertEquals(139.0, found.item.kcal, 0.001)
         assertNull(found.item.grams)
-        assertEquals("serving", found.item.unit)
     }
 
     @Test

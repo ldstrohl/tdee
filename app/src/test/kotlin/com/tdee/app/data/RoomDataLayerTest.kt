@@ -25,7 +25,6 @@ class RoomDataLayerTest {
     private lateinit var weightDao: WeightEntryDao
     private lateinit var foodDao: FoodEntryDao
     private lateinit var profileDao: UserProfileDao
-    private lateinit var trendDao: WeightTrendCacheDao
 
     private val testUserId = "test-user-id"
 
@@ -39,7 +38,6 @@ class RoomDataLayerTest {
         weightDao = db.weightEntryDao()
         foodDao = db.foodEntryDao()
         profileDao = db.userProfileDao()
-        trendDao = db.weightTrendCacheDao()
     }
 
     @After
@@ -265,23 +263,23 @@ class RoomDataLayerTest {
     }
 
     @Test
-    fun `LocalDate round-trips through WeightTrendCacheEntity`() = runTest {
+    fun `LocalDate round-trips through TargetPeriodEntity`() = runTest {
         val date = LocalDate.of(2024, 3, 22)
-        val entity = WeightTrendCacheEntity(
-            userId = testUserId,
-            date = date,
-            emaKg = 79.5,
-            tdeeEstimate = 2200.0,
-            tdeeMethod = TdeeMethodDb.BLEND,
-            uncertaintyKcal = 150.0,
-            calibrating = false,
+        db.targetPeriodDao().insert(
+            TargetPeriodEntity(
+                userId = testUserId,
+                startDate = date,
+                endDate = date.plusDays(7),
+                tdeeAtCheckin = 2200.0,
+                calorieTarget = 2000.0,
+                proteinTargetG = 150.0,
+                fatTargetG = 60.0,
+                carbTargetG = 215.0,
+                acceptedAt = Instant.parse("2024-03-22T08:00:00Z"),
+            )
         )
-        trendDao.upsert(entity)
 
-        val loaded = trendDao.getByDate(testUserId, date)!!
-        assertEquals(date, loaded.date)
-        assertEquals(TdeeMethodDb.BLEND, loaded.tdeeMethod)
-        assertEquals(79.5, loaded.emaKg, 0.001)
+        assertEquals(date, db.targetPeriodDao().getLatest(testUserId)!!.startDate)
     }
 
     @Test

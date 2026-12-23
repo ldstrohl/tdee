@@ -1,11 +1,16 @@
 package com.tdee.app.dashboard
 
+import com.tdee.app.data.totalMacros
 import androidx.room.Room
+import com.tdee.app.data.insert
+import com.tdee.app.data.addFood
+import com.tdee.app.data.proposedTargets
+import com.tdee.app.data.currentTrendKg
 import com.tdee.app.data.AppDatabase
 import com.tdee.app.data.CurrentUser
 import com.tdee.app.data.FoodEntryEntity
 import com.tdee.app.data.FoodSourceDb
-import com.tdee.app.data.NewFoodItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.TdeeRepository
 import com.tdee.app.data.UserProfileEntity
 import com.tdee.app.data.WeightEntryEntity
@@ -26,6 +31,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -139,7 +145,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = fakeCurrentUser,
             zone = zone,
@@ -236,11 +241,11 @@ class DashboardViewModelTest {
             .filter { it is DashboardUiState.Loaded }
             .first() as DashboardUiState.Loaded
 
-        assertNull("No food today → todayConsumedKcal should be null", loaded.todayConsumedKcal)
+        assertFalse("No food today", loaded.hasFood)
     }
 
     @Test
-    fun `todayConsumedKcal matches sum of seeded today food entries`() = runTest {
+    fun `consumed kcal matches sum of seeded today food entries`() = runTest {
         // Seed two food entries on today's log-day (2026-06-21).
         val t1 = Instant.parse("2026-06-21T08:00:00Z")
         val t2 = Instant.parse("2026-06-21T13:00:00Z")
@@ -253,11 +258,12 @@ class DashboardViewModelTest {
             .filter { it is DashboardUiState.Loaded }
             .first() as DashboardUiState.Loaded
 
-        assertNotNull(loaded.todayConsumedKcal)
+        assertTrue(loaded.hasFood)
         assertEquals(
             "Consumed kcal should sum the two today entries (600+800=1400)",
-            1400,
-            loaded.todayConsumedKcal,
+            1400.0,
+            loaded.consumed.kcal,
+            0.001,
         )
     }
 
@@ -275,9 +281,9 @@ class DashboardViewModelTest {
             .first() as DashboardUiState.Loaded
 
         assertTrue(
-            "Calorie target (${loaded.calorieTargetKcal}) should be below TDEE " +
+            "Calorie target (${loaded.targets.calorieTargetKcal}) should be below TDEE " +
                 "(${loaded.tdeeKcal}) for a deficit goal",
-            loaded.calorieTargetKcal < loaded.tdeeKcal,
+            loaded.targets.calorieTargetKcal < loaded.tdeeKcal,
         )
     }
 
@@ -306,7 +312,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -335,22 +340,22 @@ class DashboardViewModelTest {
     }
 
     // -----------------------------------------------------------------------
-    // 7. consumedTotals — per-macro sums from dayFoods
+    // 7. consumed — per-macro sums from dayFoods
     // -----------------------------------------------------------------------
 
     @Test
-    fun `consumedTotals is zero when no food logged today`() = runTest {
+    fun `consumed is zero when no food logged today`() = runTest {
         val vm = viewModel(fixedDay)
 
         val loaded = vm.state
             .filter { it is DashboardUiState.Loaded }
             .first() as DashboardUiState.Loaded
 
-        assertEquals(ConsumedTotals.Empty, loaded.consumedTotals)
+        assertEquals(emptyList<FoodEntryEntity>().totalMacros(), loaded.consumed)
     }
 
     @Test
-    fun `consumedTotals matches per-macro sums of today food entries`() = runTest {
+    fun `consumed matches per-macro sums of today food entries`() = runTest {
         // Seed two food entries on today's log-day (2026-06-21).
         // makeFoodEntry uses proteinG=50, fatG=20, carbG=80 per entry.
         val t1 = Instant.parse("2026-06-21T08:00:00Z")
@@ -365,14 +370,14 @@ class DashboardViewModelTest {
             .first() as DashboardUiState.Loaded
 
         // Each entry has proteinG=50, fatG=20, carbG=80, so totals are 2×.
-        assertEquals(100, loaded.consumedTotals.proteinG)
-        assertEquals(40, loaded.consumedTotals.fatG)
-        assertEquals(160, loaded.consumedTotals.carbG)
-        assertEquals(1400, loaded.consumedTotals.kcal)
+        assertEquals(100.0, loaded.consumed.proteinG, 0.001)
+        assertEquals(40.0, loaded.consumed.fatG, 0.001)
+        assertEquals(160.0, loaded.consumed.carbG, 0.001)
+        assertEquals(1400.0, loaded.consumed.kcal, 0.001)
     }
 
     @Test
-    fun `consumedTotals updates reactively after food entry is added`() = runTest {
+    fun `consumed updates reactively after food entry is added`() = runTest {
         // VM views fixedDay (2026-06-21); repo.addFood uses clock.instant() = same day.
         val vm = viewModel(fixedDay)
 
@@ -380,7 +385,7 @@ class DashboardViewModelTest {
         val initial = vm.state
             .filter { it is DashboardUiState.Loaded }
             .first() as DashboardUiState.Loaded
-        assertEquals(ConsumedTotals.Empty, initial.consumedTotals)
+        assertEquals(emptyList<FoodEntryEntity>().totalMacros(), initial.consumed)
 
         // Add a food entry via the repo directly (simulates what the food log screen does).
         repo.addFood(
@@ -394,19 +399,19 @@ class DashboardViewModelTest {
         // The reactive state should now reflect the new entry.
         val updated = vm.state
             .filter { s ->
-                s is DashboardUiState.Loaded && s.consumedTotals.kcal > 0
+                s is DashboardUiState.Loaded && s.consumed.kcal > 0
             }
             .first() as DashboardUiState.Loaded
 
-        assertEquals(500, updated.consumedTotals.kcal)
-        assertEquals(30, updated.consumedTotals.proteinG)
-        assertEquals(10, updated.consumedTotals.fatG)
-        assertEquals(60, updated.consumedTotals.carbG)
-        assertEquals(500, updated.todayConsumedKcal)
+        assertEquals(500.0, updated.consumed.kcal, 0.001)
+        assertEquals(30.0, updated.consumed.proteinG, 0.001)
+        assertEquals(10.0, updated.consumed.fatG, 0.001)
+        assertEquals(60.0, updated.consumed.carbG, 0.001)
+        assertEquals(500.0, updated.consumed.kcal, 0.001)
     }
 
     @Test
-    fun `todayConsumedKcal becomes null again after all food entries are deleted`() = runTest {
+    fun `consumed is empty again after all food entries are deleted`() = runTest {
         // Seed one today food entry.
         val t1 = Instant.parse("2026-06-21T08:00:00Z")
         val insertedId = db.foodEntryDao().insert(makeFoodEntry(t1, kcal = 400.0))
@@ -415,19 +420,19 @@ class DashboardViewModelTest {
 
         // Wait for entry to appear.
         val withFood = vm.state
-            .filter { s -> s is DashboardUiState.Loaded && s.todayConsumedKcal != null }
+            .filter { s -> s is DashboardUiState.Loaded && s.hasFood }
             .first() as DashboardUiState.Loaded
-        assertEquals(400, withFood.todayConsumedKcal)
+        assertEquals(400.0, withFood.consumed.kcal, 0.001)
 
         // Soft-delete the entry.
         vm.deleteFood(insertedId)
 
         // Consumed should go back to null.
         val afterDelete = vm.state
-            .filter { s -> s is DashboardUiState.Loaded && s.todayConsumedKcal == null }
+            .filter { s -> s is DashboardUiState.Loaded && !s.hasFood }
             .first() as DashboardUiState.Loaded
-        assertNull(afterDelete.todayConsumedKcal)
-        assertEquals(ConsumedTotals.Empty, afterDelete.consumedTotals)
+        assertFalse(afterDelete.hasFood)
+        assertEquals(emptyList<FoodEntryEntity>().totalMacros(), afterDelete.consumed)
     }
 
     // -----------------------------------------------------------------------
@@ -449,9 +454,7 @@ class DashboardViewModelTest {
         val loaded = vm.state
             .filter { it is DashboardUiState.Loaded }
             .first() as DashboardUiState.Loaded
-
-        assertEquals(1850, loaded.calorieTargetKcal)
-        assertEquals(committed, loaded.macroTargets)
+        assertEquals(committed, loaded.targets)
     }
 
     // -----------------------------------------------------------------------
@@ -463,8 +466,8 @@ class DashboardViewModelTest {
         // Insert a meal group on today's log-day via the repo (clock = 2026-06-21).
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -488,10 +491,10 @@ class DashboardViewModelTest {
     @Test
     fun `deleteMeal does not affect entries from other groups`() = runTest {
         val mealId1 = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         repo.addFoodGroup(
-            listOf(NewFoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null))
+            listOf(FoodItem("Chicken", 250.0, 30.0, 5.0, 0.0, null))
         )
 
         val vm = viewModel(fixedDay)
@@ -514,8 +517,8 @@ class DashboardViewModelTest {
         // Insert a meal group on today's log-day (2026-06-21) via the repo.
         val mealId = repo.addFoodGroup(
             listOf(
-                NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
-                NewFoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
+                FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null),
+                FoodItem("Banana", 105.0, 1.3, 0.4, 27.0, null),
             )
         )
 
@@ -583,7 +586,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -631,7 +633,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -679,7 +680,6 @@ class DashboardViewModelTest {
             weightDao = freshDb.weightEntryDao(),
             foodDao = freshDb.foodEntryDao(),
             targetDao = freshDb.targetPeriodDao(),
-            trendCacheDao = freshDb.weightTrendCacheDao(),
             savedMealDao = freshDb.savedMealDao(),
             currentUser = CurrentUser { freshUserId },
             zone = zone,
@@ -802,7 +802,7 @@ class DashboardViewModelTest {
     @Test
     fun `saveMealFromGroup on success sets a confirmation message naming the meal`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         val vm = viewModel(fixedDay)
         vm.dayFoods.filter { it.isNotEmpty() }.first()
@@ -848,7 +848,7 @@ class DashboardViewModelTest {
     @Test
     fun `clearSaveMealMessage resets the message to null`() = runTest {
         val mealId = repo.addFoodGroup(
-            listOf(NewFoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
+            listOf(FoodItem("Apple", 95.0, 0.5, 0.3, 25.0, null))
         )
         val vm = viewModel(fixedDay)
         vm.dayFoods.filter { it.isNotEmpty() }.first()
@@ -872,7 +872,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { "no-such-user" },
             zone = zone,
@@ -894,7 +893,6 @@ class DashboardViewModelTest {
             weightDao = db.weightEntryDao(),
             foodDao = db.foodEntryDao(),
             targetDao = db.targetPeriodDao(),
-            trendCacheDao = db.weightTrendCacheDao(),
             savedMealDao = db.savedMealDao(),
             currentUser = CurrentUser { userId2 },
             zone = zone,

@@ -30,9 +30,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.tdee.app.data.MealSearchItem
+import com.tdee.app.data.FoodItem
 import com.tdee.app.data.MealSearchResult
+import com.tdee.app.ui.Hint
 import com.tdee.app.ui.MealMultiplierDialog
+import com.tdee.app.ui.ScreenHeader
+import com.tdee.app.ui.macroLine
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -49,13 +52,12 @@ fun MealSearchScreen(
     // Result awaiting a scale-factor pick before logging.
     var logging by remember { mutableStateOf<MealSearchResult?>(null) }
     // Individual item (within an expanded result) awaiting a scale-factor pick before logging.
-    var loggingItem by remember { mutableStateOf<MealSearchItem?>(null) }
+    var loggingItem by remember { mutableStateOf<FoodItem?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    if (logging != null) {
-        val result = logging!!
+    logging?.let { result ->
         MealMultiplierDialog(
             onConfirm = { factor ->
                 viewModel.log(result, factor)
@@ -65,8 +67,7 @@ fun MealSearchScreen(
         )
     }
 
-    if (loggingItem != null) {
-        val item = loggingItem!!
+    loggingItem?.let { item ->
         MealMultiplierDialog(
             onConfirm = { factor ->
                 viewModel.logItem(item, factor)
@@ -84,14 +85,7 @@ fun MealSearchScreen(
             .padding(horizontal = 16.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Search meals", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ScreenHeader("Search meals", onBack)
 
         OutlinedTextField(
             value = query,
@@ -136,27 +130,16 @@ private fun MealSearchResultRow(
     onToggleExpanded: () -> Unit,
     justLogged: String?,
     onLog: () -> Unit,
-    onLogItem: (MealSearchItem) -> Unit,
+    onLogItem: (FoodItem) -> Unit,
 ) {
-    val sourceLabel = remember(result) {
-        when (result) {
-            is MealSearchResult.Saved -> "Saved"
-            is MealSearchResult.LoggedMeal -> "Logged " + result.lastLogged
-                .atZone(ZoneId.systemDefault()).toLocalDate()
-                .format(DateTimeFormatter.ofPattern("MMM d"))
-            is MealSearchResult.LoggedEntry -> "Logged " + result.lastLogged
-                .atZone(ZoneId.systemDefault()).toLocalDate()
-                .format(DateTimeFormatter.ofPattern("MMM d"))
-        }
+    val lastLogged = when (result) {
+        is MealSearchResult.Saved -> null
+        is MealSearchResult.LoggedMeal -> result.lastLogged
+        is MealSearchResult.LoggedEntry -> result.lastLogged
     }
-    val totals = remember(result) {
-        Quad(
-            result.items.sumOf { it.kcal },
-            result.items.sumOf { it.proteinG },
-            result.items.sumOf { it.fatG },
-            result.items.sumOf { it.carbG },
-        )
-    }
+    val sourceLabel = lastLogged?.let {
+        "Logged " + it.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MMM d"))
+    } ?: "Saved"
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -174,21 +157,8 @@ private fun MealSearchResultRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        "%,d kcal · P %d F %d C %d".format(
-                            totals.kcal.toInt(),
-                            totals.proteinG.toInt(),
-                            totals.fatG.toInt(),
-                            totals.carbG.toInt(),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        sourceLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Hint(macroLine(result.items))
+                    Hint(sourceLabel)
                     if (justLogged == result.key) {
                         Text(
                             "Added.",
@@ -225,11 +195,7 @@ private fun MealSearchResultRow(
                                     )
                                 }
                             }
-                            Text(
-                                "%,d kcal".format(item.kcal.toInt()),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Hint("%,d kcal".format(item.kcal.toInt()))
                             TextButton(onClick = { onLogItem(item) }) { Text("Log") }
                         }
                     }
@@ -238,5 +204,3 @@ private fun MealSearchResultRow(
         }
     }
 }
-
-private data class Quad(val kcal: Double, val proteinG: Double, val fatG: Double, val carbG: Double)

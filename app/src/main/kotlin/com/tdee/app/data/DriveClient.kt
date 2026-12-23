@@ -1,8 +1,5 @@
 package com.tdee.app.data
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -16,8 +13,6 @@ import java.io.IOException
 
 private const val FOLDER_NAME = "TDEE Backups"
 private const val FOLDER_MIME = "application/vnd.google-apps.folder"
-private val JSON_MEDIA = "application/json".toMediaType()
-private const val MAX_ATTEMPTS = 3
 
 /** Typed failure reasons for [DriveClient] operations. */
 sealed interface DriveError {
@@ -93,14 +88,15 @@ class DriveClient(
             .addPart(content.toRequestBody(JSON_MEDIA))
             .build()
         val response = executeWithRetry { request(url, "POST", multipart) }
-        val obj = JSONObject(response)
-        return DriveFile(
-            id = obj.getString("id"),
-            name = obj.getString("name"),
-            createdTime = obj.optString("createdTime"),
-            size = if (obj.has("size")) obj.optLong("size") else null,
-        )
+        return driveFile(JSONObject(response))
     }
+
+    private fun driveFile(json: JSONObject) = DriveFile(
+        id = json.getString("id"),
+        name = json.getString("name"),
+        createdTime = json.optString("createdTime"),
+        size = if (json.has("size")) json.optLong("size") else null,
+    )
 
     /** Lists files in [folderId], newest first. */
     suspend fun list(folderId: String): List<DriveFile> {
@@ -113,15 +109,7 @@ class DriveClient(
             .build()
         val response = executeWithRetry { request(url, "GET") }
         val files = JSONObject(response).getJSONArray("files")
-        return (0 until files.length()).map { i ->
-            val o = files.getJSONObject(i)
-            DriveFile(
-                id = o.getString("id"),
-                name = o.getString("name"),
-                createdTime = o.optString("createdTime"),
-                size = if (o.has("size")) o.optLong("size") else null,
-            )
-        }
+        return (0 until files.length()).map { driveFile(files.getJSONObject(it)) }
     }
 
     /** Downloads the raw content of [fileId]. */
@@ -146,7 +134,7 @@ class DriveClient(
     suspend fun prune(folderId: String, keep: Int = 10) {
         val files = list(folderId)
         for (file in files.drop(keep)) {
-            runCatching { delete(file.id) }
+            catching { delete(file.id) }
         }
     }
 
@@ -168,61 +156,27 @@ class DriveClient(
         }.build()
     }
 
-    private sealed interface HttpOutcome {
-        data class Body(val text: String) : HttpOutcome
-        data class Error(val exception: DriveException) : HttpOutcome
-    }
-
     /**
-     * Sends the request built by [buildRequest] (called fresh on every attempt/retry so a refreshed
-     * token or reauth is picked up), retrying up to [MAX_ATTEMPTS] times on 429/500-599/[IOException]
-     * with linear backoff `backoffMs*(attempt+1)`.
-     *
-     * A 401/403 is handled *within* a single attempt, separately from that counter: on the first one
-     * seen for this call, [onUnauthorized] is invoked and the request is rebuilt (fresh token) and
-     * retried once immediately, without consuming a 429/5xx retry slot. A second 401/403 is terminal.
+     * Sends the request built by [buildRequest] with [withRetry]. It is built again for every
+     * attempt, so a refreshed token is picked up. The first 401/403 of a call invokes
+     * [onUnauthorized] and repeats the request at once; a second one is terminal.
      */
     private suspend fun executeWithRetry(buildRequest: suspend () -> Request): String {
-        val outcome = withContext(Dispatchers.IO) {
-            var reauthed = false
-            var lastError = HttpOutcome.Error(
-                DriveException(DriveError.Unknown("no attempts made"), "no attempts made"),
-            )
-            for (attempt in 0 until MAX_ATTEMPTS) {
-                try {
-                    var response = client.newCall(buildRequest()).execute()
-                    if ((response.code == 401 || response.code == 403) && !reauthed) {
-                        response.close()
-                        reauthed = true
-                        onUnauthorized()
-                        response = client.newCall(buildRequest()).execute()
-                    }
-                    response.use { resp ->
-                        if (resp.isSuccessful) {
-                            return@withContext HttpOutcome.Body(resp.body?.string().orEmpty())
-                        }
-                        val code = resp.code
-                        val retryable = code == 429 || code in 500..599
-                        if (retryable && attempt < MAX_ATTEMPTS - 1) {
-                            lastError = HttpOutcome.Error(mapHttpError(code, resp.body?.string().orEmpty()))
-                        } else {
-                            val errBody = resp.body?.string().orEmpty()
-                            return@withContext HttpOutcome.Error(mapHttpError(code, errBody))
-                        }
-                    }
-                } catch (e: IOException) {
-                    val networkError = HttpOutcome.Error(DriveException(DriveError.Network, "Network error: ${e.message}"))
-                    if (attempt >= MAX_ATTEMPTS - 1) return@withContext networkError
-                    lastError = networkError
-                }
-                delay(backoffMs * (attempt + 1))
+        var reauthed = false
+        val reply = try {
+            withRetry(backoffMs) {
+                val first = client.send(buildRequest())
+                if ((first.code == 401 || first.code == 403) && !reauthed) {
+                    reauthed = true
+                    onUnauthorized()
+                    client.send(buildRequest())
+                } else first
             }
-            lastError
+        } catch (e: IOException) {
+            throw DriveException(DriveError.Network, "Network error: ${e.message}")
         }
-        return when (outcome) {
-            is HttpOutcome.Body -> outcome.text
-            is HttpOutcome.Error -> throw outcome.exception
-        }
+        if (!reply.isSuccessful) throw mapHttpError(reply.code, reply.body)
+        return reply.body
     }
 
     private fun mapHttpError(code: Int, body: String): DriveException = when {
@@ -233,12 +187,8 @@ class DriveClient(
         code in 500..599 ->
             DriveException(DriveError.Server, "Google Drive had an error — try again.")
         else -> {
-            val message = extractDriveError(body) ?: "Google Drive error (HTTP $code)."
+            val message = extractProviderError(body) ?: "Google Drive error (HTTP $code)."
             DriveException(DriveError.Unknown(message), message)
         }
     }
-
-    private fun extractDriveError(body: String): String? =
-        runCatching { JSONObject(body).getJSONObject("error").getString("message") }
-            .getOrNull()?.takeIf { it.isNotBlank() }
 }
