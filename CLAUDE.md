@@ -18,20 +18,20 @@ views (`WeightSample`, `DailyIntake`, domain `UserProfile`) → runs the engine 
 estimates/targets/projections.
 
 ## Toolchain & versions
-JDK 17 · Gradle 8.11.1 (wrapper) · AGP 8.9.1 · Kotlin 2.0.20 · KSP 2.0.20-1.0.25 · Compose BOM
-2024.09.00 · Room 2.6.1 · **compileSdk 36** / targetSdk **34** (build-tools 34.0.0 + **36.0.0**),
-minSdk **26** · `androidx.health.connect:connect-client` **1.1.0** · `androidx.work:work-runtime-ktx`
-2.9.1. `local.properties` (gitignored) sets `sdk.dir`; CI falls back to `ANDROID_HOME`. No system
+JDK 17 · Gradle 8.14.9 (wrapper) · AGP 8.13.2 · Kotlin 2.5.0 · KSP 2.3.16 · Compose BOM
+2026.06.01 · Room 2.8.5 · OkHttp 5.4.0 · **compileSdk 36** / targetSdk **34**, minSdk **26** ·
+`androidx.health.connect:connect-client` **1.1.0** · `androidx.work:work-runtime-ktx` 2.12.0. `local.properties` (gitignored) sets `sdk.dir`; CI falls back to `ANDROID_HOME`. No system
 Gradle and no `gradlew.bat` — run `./gradlew` from **Git Bash** (needs `JAVA_HOME` = a JDK 17). Pin
 versions in `gradle/libs.versions.toml`.
-*(compileSdk was bumped 34→36 + AGP/Gradle bumped so connect-client 1.1.0 — which targets platform
-Health Connect — would work; the old alpha11 client was forced by compileSdk 34 and was incompatible.)*
+*(These are the newest versions that work with compileSdk 36. Newer AndroidX releases and OkHttp 5.5
+need compileSdk 37 and AGP 9.1.)*
 
 ## Build & test (run from repo root)
 ```
 ./gradlew :domain:test            # engine unit tests (fast, no SDK)
 ./gradlew :app:testDebugUnitTest  # Room/repository/ViewModel tests (Robolectric)
 ./gradlew :app:assembleDebug      # APK → app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleRelease    # R8-shrunk, debug-signed → app/build/outputs/apk/release/app-release.apk
 ```
 
 ## Key conventions
@@ -98,7 +98,7 @@ same as the emulator. (An older Android 12 phone used the legacy standalone HC a
 `connect-client 1.1.0` can't drive.)
 
 ## Status
-Done, committed, tested (642 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
+Done, committed, tested (625 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
 layer → `TdeeRepository` → multi-user seam → app DI/plumbing → onboarding → dashboard → routing →
 navigation-compose → manual food + weight logging (`FoodParser` seam) → reactive consumed-vs-target
 dashboard → **light/dark/system theming** (`SettingsScreen`, `ThemeStore`, theme-aware `ChartColors`)
@@ -124,11 +124,10 @@ Layout: `com.tdee.app` → `di/`, `data/` (Room + repo + `FoodParser` + `ChartDa
 (`Theme`, `ThemeStore`, `ChartColors`), `onboarding/`, `dashboard/`, `addfood/`, `addweight/`,
 `savedmeals/` (list + edit), `settings/`, `insights/` (`InsightsScreen`, `InsightsViewModel`, `HelpScreen`). `MainActivity` =
 `observeProfile()` split (null → onboarding) then a `NavHost`
-(`dashboard`/`add_food`/`add_weight`/`settings`/`insights`/`help`). UI ViewModels use the
-`viewModelFactory { initializer { ... } }` + `APPLICATION_KEY` pattern.
+(`dashboard`/`add_food`/`add_weight`/`settings`/`insights`/`help`). `MainActivity` builds each
+ViewModel from `AppContainer` with `viewModel { ... }`. Reuse the shared pieces before writing new ones:
+`ui/Components.kt`, `ui/Format.kt`, `ui/SaveOnce.kt`, `onboarding/ProfileForm.kt` (onboarding and Edit
+Profile), `insights/ChartParts.kt`, `data/HttpSupport.kt`, `data/Catching.kt`.
 
 
-**Known bug to fix:** onboarding silently disables "Get started" with no indication of the missing
-required field (a user got stuck because **Sex wasn't selected**), and the **Fat % field "(0–1)"** is
-confusing (users type `25`). Add validation feedback + fix that field. Note: engine aggregates weight
-first-of-log-day (a 2nd same-day weigh-in won't move the trend).
+Note: the engine aggregates weight first-of-log-day (a 2nd same-day weigh-in won't move the trend).

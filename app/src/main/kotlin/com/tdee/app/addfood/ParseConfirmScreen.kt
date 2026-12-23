@@ -349,7 +349,7 @@ private fun ItemCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val field = Modifier.weight(1f)
                 NumberField("Carbs (g)", item.carbG, { v -> onChange { it.copy(carbG = v) } }, field, "0")
-                NumberField("Serving (g)", item.grams, { v -> onChange { it.copy(grams = v) } }, field, "—")
+                NumberField("Grams", item.grams, { v -> onChange { it.copy(grams = v) } }, field, "—")
                 NumberField("×", item.factor, { v -> onChange { it.copy(factor = v) } }, field, "1")
             }
         }

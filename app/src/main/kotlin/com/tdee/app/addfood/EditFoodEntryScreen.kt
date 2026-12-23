@@ -87,7 +87,7 @@ fun EditFoodEntryScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val field = Modifier.weight(1f)
             NumberField("Carbs (g)", state.carbG, viewModel::setCarbG, field, "0")
-            NumberField("Serving (g)", state.grams, viewModel::setGrams, field, "—")
+            NumberField("Grams", state.grams, viewModel::setGrams, field, "—")
             NumberField("Scale ×", state.scale, viewModel::setScale, field, isError = !state.scaleValid)
         }
 
