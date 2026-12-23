@@ -861,6 +861,18 @@ class TdeeRepository(
     fun observeSavedMeals(): Flow<List<SavedMealEntity>> =
         savedMealDao.observeForUser(currentUser.userId())
 
+    /** Reactive stream of the saved meal with [id]; null once it is deleted. */
+    fun observeSavedMeal(id: Long): Flow<SavedMealEntity?> = savedMealDao.observeById(id)
+
+    /**
+     * Replaces the name and items of the saved meal with [id]. No-op if it doesn't exist.
+     * Meals already logged from it are independent copies and do not change.
+     */
+    suspend fun updateSavedMeal(id: Long, name: String, items: List<SavedMealItem>) = withContext(ioDispatcher) {
+        val existing = savedMealDao.getById(id) ?: return@withContext
+        savedMealDao.update(existing.copy(name = name, items = items))
+    }
+
     /** Deletes the saved meal with [id]. */
     suspend fun deleteSavedMeal(id: Long) = withContext(ioDispatcher) {
         savedMealDao.deleteById(id)

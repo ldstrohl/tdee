@@ -40,6 +40,8 @@ import com.tdee.app.insights.InsightsScreen
 import com.tdee.app.insights.InsightsViewModel
 import com.tdee.app.onboarding.OnboardingScreen
 import com.tdee.app.onboarding.OnboardingViewModel
+import com.tdee.app.savedmeals.EditSavedMealScreen
+import com.tdee.app.savedmeals.EditSavedMealViewModel
 import com.tdee.app.savedmeals.SavedMealsScreen
 import com.tdee.app.savedmeals.SavedMealsViewModel
 import com.tdee.app.search.MealSearchScreen
@@ -305,6 +307,20 @@ class MainActivity : ComponentActivity() {
                                         viewModel(factory = SavedMealsViewModel.factory(initialDate))
                                     SavedMealsScreen(
                                         viewModel = vm,
+                                        onBack = { navController.popBackStack() },
+                                        onEditMeal = { id -> navController.navigate("edit_saved_meal/$id") },
+                                    )
+                                }
+
+                                composable(
+                                    route = "edit_saved_meal/{savedMealId}",
+                                    arguments = listOf(
+                                        navArgument("savedMealId") { type = NavType.LongType }
+                                    ),
+                                ) { backStackEntry ->
+                                    val savedMealId = backStackEntry.arguments!!.getLong("savedMealId")
+                                    EditSavedMealScreen(
+                                        viewModel = viewModel(factory = EditSavedMealViewModel.factory(savedMealId)),
                                         onBack = { navController.popBackStack() },
                                     )
                                 }

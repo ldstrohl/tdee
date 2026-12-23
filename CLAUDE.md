@@ -98,7 +98,7 @@ same as the emulator. (An older Android 12 phone used the legacy standalone HC a
 `connect-client 1.1.0` can't drive.)
 
 ## Status
-Done, committed, tested (635 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
+Done, committed, tested (641 unit tests green): spec → scaffold → math engine (`:domain`) → Room data
 layer → `TdeeRepository` → multi-user seam → app DI/plumbing → onboarding → dashboard → routing →
 navigation-compose → manual food + weight logging (`FoodParser` seam) → reactive consumed-vs-target
 dashboard → **light/dark/system theming** (`SettingsScreen`, `ThemeStore`, theme-aware `ChartColors`)
@@ -122,7 +122,7 @@ The `smoothingWindowDays`/`tdeeWindowDays` profile columns are unused (kept to a
 
 Layout: `com.tdee.app` → `di/`, `data/` (Room + repo + `FoodParser` + `ChartData`), `ui/theme/`
 (`Theme`, `ThemeStore`, `ChartColors`), `onboarding/`, `dashboard/`, `addfood/`, `addweight/`,
-`settings/`, `insights/` (`InsightsScreen`, `InsightsViewModel`, `HelpScreen`). `MainActivity` =
+`savedmeals/` (list + edit), `settings/`, `insights/` (`InsightsScreen`, `InsightsViewModel`, `HelpScreen`). `MainActivity` =
 `observeProfile()` split (null → onboarding) then a `NavHost`
 (`dashboard`/`add_food`/`add_weight`/`settings`/`insights`/`help`). UI ViewModels use the
 `viewModelFactory { initializer { ... } }` + `APPLICATION_KEY` pattern.

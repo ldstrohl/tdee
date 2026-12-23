@@ -1,5 +1,6 @@
 package com.tdee.app.savedmeals
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import com.tdee.app.ui.MealMultiplierDialog
 fun SavedMealsScreen(
     viewModel: SavedMealsViewModel,
     onBack: () -> Unit,
+    onEditMeal: (Long) -> Unit,
 ) {
     val meals by viewModel.meals.collectAsState()
     // Track which meals were just logged to show a brief confirmation.
@@ -79,6 +81,7 @@ fun SavedMealsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { onEditMeal(meal.id) }
                                 .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -105,6 +108,7 @@ fun SavedMealsScreen(
                             }
                             Row {
                                 TextButton(onClick = { loggingMealId = meal.id }) { Text("Log") }
+                                TextButton(onClick = { onEditMeal(meal.id) }) { Text("Edit") }
                                 TextButton(onClick = { viewModel.delete(meal.id) }) {
                                     Text("Delete", color = MaterialTheme.colorScheme.error)
                                 }

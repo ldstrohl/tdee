@@ -12,6 +12,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
@@ -26,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tdee.app.data.FoodEntryEntity
@@ -81,8 +84,8 @@ internal fun List<FoodEntryEntity>.toDisplayItems(): List<FoodDisplayItem> {
  * When [onSaveMeal]/[onSaveEntry] are non-null, a "Save" action appears on group
  * headers / standalone rows respectively that opens a name dialog before calling back.
  *
- * Long-pressing a group header or an entry row opens an action menu (Rename / Save / Remove
- * or Delete, depending on which callbacks are non-null) instead of acting directly.
+ * The "⋮" button on a group header or standalone row, or a long-press on any row, opens an action
+ * menu (Rename / Save / Remove or Delete, depending on which callbacks are non-null).
  *
  * When [onEditMeal] is non-null, an expanded group shows an "Edit meal" action above its items.
  */
@@ -259,7 +262,7 @@ internal fun FoodEntryList(
                         TextButton(
                             onClick = {
                                 savingMealId = mid
-                                saveName = ""
+                                saveName = actionsMealName
                                 actionsMealId = null
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -310,11 +313,11 @@ internal fun FoodEntryList(
                         TextButton(
                             onClick = {
                                 savingEntryId = eid
-                                saveName = ""
+                                saveName = actionsEntryName
                                 actionsEntryId = null
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Save") }
+                        ) { Text("Save as meal") }
                     }
                     TextButton(
                         onClick = {
@@ -343,15 +346,16 @@ internal fun FoodEntryList(
         HorizontalDivider()
         when (displayItem) {
             is FoodDisplayItem.Standalone -> {
+                val openActions = {
+                    actionsEntryId = displayItem.entry.id
+                    actionsEntryName = displayItem.entry.name
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .combinedClickable(
                             onClick = { onEditFood(displayItem.entry.id) },
-                            onLongClick = {
-                                actionsEntryId = displayItem.entry.id
-                                actionsEntryName = displayItem.entry.name
-                            },
+                            onLongClick = openActions,
                         )
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -373,21 +377,23 @@ internal fun FoodEntryList(
                     TextButton(onClick = { onDeleteEntry(displayItem.entry.id) }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
+                    MoreActionsButton(displayItem.entry.name, openActions)
                 }
             }
 
             is FoodDisplayItem.Group -> {
                 val isExpanded = expandedState.getOrDefault(displayItem.mealId, false)
                 val totalKcal = displayItem.items.sumOf { it.kcal }.toInt()
+                val openActions = {
+                    actionsMealId = displayItem.mealId
+                    actionsMealName = displayItem.mealName.orEmpty()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .combinedClickable(
                             onClick = { expandedState[displayItem.mealId] = !isExpanded },
-                            onLongClick = {
-                                actionsMealId = displayItem.mealId
-                                actionsMealName = displayItem.mealName.orEmpty()
-                            },
+                            onLongClick = openActions,
                         )
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -406,6 +412,7 @@ internal fun FoodEntryList(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        MoreActionsButton(displayItem.mealName ?: "meal", openActions)
                     }
                 }
                 if (isExpanded) {
@@ -451,5 +458,12 @@ internal fun FoodEntryList(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MoreActionsButton(name: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Actions for $name" }) {
+        Text("⋮", style = MaterialTheme.typography.titleLarge)
     }
 }
